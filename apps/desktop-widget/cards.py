@@ -14,6 +14,7 @@ import asyncio
 import ctypes
 import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
@@ -21,7 +22,6 @@ import sys
 import threading
 import time
 import traceback
-import urllib.parse
 import urllib.request
 from ctypes import wintypes as wt
 
@@ -32,11 +32,43 @@ import widget as W
 SNAP_GRID = 40
 SNAP_MAGNET = 40                 # 磁吸范围：离对齐线 40px 内就吸过去
 CARD_GAP = 12                    # 卡片之间统一的视觉间距（DIP）
+TILE_W = 260
+TILE_H = 200
+TILE_COLS = 5
+TILE_ROWS = 2
+ICON_SLOT = 64
+LAYOUT_VERSION = 6
+
+CARD_ORDER = ("weather", "balance", "volume", "battery", "calendar", "system", "music")
+TILE_SPANS = {
+    "weather": (1, 1),
+    "balance": (1, 1),
+    "system": (2, 1),
+    "volume": (1, 1),
+    "music": (2, 1),
+    "battery": (1, 1),
+    "calendar": (1, 1),
+}
+
+CARD_THEME = {
+    "BG_TOP": (20, 25, 33),
+    "BG_BOTTOM": (9, 12, 18),
+    "FG": (242, 246, 252),
+    "FG_DIM": (176, 190, 207),
+    "FG_FAINT": (126, 143, 162),
+    "GOOD": (96, 226, 170),
+    "WARN": (242, 184, 96),
+    "BAD": (242, 112, 112),
+    "RADIUS": 26,
+}
 CARD_MARGIN = 10                 # 裁剪时给阴影留的余量（DIP）
 HTTRANSPARENT = -1
 HTCLIENT = 1
 HWND_BOTTOM = 1
 ERROR_ALREADY_EXISTS = 183
+WS_CHILD = 0x40000000
+WS_CLIPSIBLINGS = 0x04000000
+WS_VISIBLE = 0x10000000
 
 CARD_CLASS = "LumenDesktopCard"
 HOST_CLASS = "LumenCardsHost"
@@ -58,13 +90,6 @@ CARD_SPECS = (
     ("calendar", None, "日历"),
 )
 
-CUSTOM_SPECS = {
-    "volume": (280, 200),
-    "music": (280, 200),
-    "battery": (220, 170),
-    "calendar": (280, 170),
-}
-
 GALLERY_ITEMS = (
     ("weather", "天气", "温度、天气、空气质量", True),
     ("balance", "DeepSeek 余额", "余额、今日消耗、可用状态", True),
@@ -81,6 +106,54 @@ _user32.ScreenToClient.argtypes = [wt.HWND, ctypes.POINTER(W.POINT)]
 _user32.ScreenToClient.restype = wt.BOOL
 _user32.ClientToScreen.argtypes = [wt.HWND, ctypes.POINTER(W.POINT)]
 _user32.ClientToScreen.restype = wt.BOOL
+_user32.WindowFromPoint.argtypes = [W.POINT]
+_user32.WindowFromPoint.restype = wt.HWND
+_user32.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+_user32.GetAncestor.restype = wt.HWND
+
+class PAINTSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("hdc", wt.HDC), ("fErase", wt.BOOL), ("rcPaint", wt.RECT),
+        ("fRestore", wt.BOOL), ("fIncUpdate", wt.BOOL),
+        ("rgbReserved", ctypes.c_byte * 32),
+    ]
+
+_user32.BeginPaint.argtypes = [wt.HWND, ctypes.POINTER(PAINTSTRUCT)]
+_user32.BeginPaint.restype = wt.HDC
+_user32.EndPaint.argtypes = [wt.HWND, ctypes.POINTER(PAINTSTRUCT)]
+_user32.EndPaint.restype = wt.BOOL
+_user32.InvalidateRect.argtypes = [wt.HWND, ctypes.c_void_p, wt.BOOL]
+_user32.InvalidateRect.restype = wt.BOOL
+_user32.SetWindowRgn.argtypes = [wt.HWND, wt.HRGN, wt.BOOL]
+_user32.SetWindowRgn.restype = ctypes.c_int
+_gdi32 = W.gdi32
+_gdi32.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
+_gdi32.CreateRoundRectRgn.restype = wt.HRGN
+_gdi32.StretchDIBits.argtypes = [
+    wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    ctypes.c_void_p, ctypes.POINTER(W.BITMAPINFO), wt.UINT, wt.DWORD,
+]
+_gdi32.StretchDIBits.restype = ctypes.c_int
+_gdi32.PatBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD]
+_gdi32.PatBlt.restype = wt.BOOL
+_gdi32.CreateDIBSection.argtypes = [
+    wt.HDC, ctypes.POINTER(W.BITMAPINFO), wt.UINT,
+    ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD,
+]
+_gdi32.CreateDIBSection.restype = wt.HBITMAP
+_gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+_gdi32.DeleteObject.restype = wt.BOOL
+_user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_void_p]
+_user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+_user32.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+_user32.SendMessageW.restype = wt.LPARAM
+_user32.GetDC.argtypes = [wt.HWND]
+_user32.GetDC.restype = wt.HDC
+_user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+_user32.ReleaseDC.restype = ctypes.c_int
+_user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+_user32.CallWindowProcW.restype = ctypes.c_ssize_t
 
 
 def _signed_x(lparam: int) -> int:
@@ -157,23 +230,29 @@ def present_layered(hwnd, img: Image.Image) -> None:
 
 def _card_shell(w: int, h: int, scale: float, title: str):
     margin = max(6, int(round(10 * scale)))
+    radius = max(8, int(round(W.RADIUS * scale)))
     img = Image.new("RGBA", (w + margin * 2, h + margin * 2), (0, 0, 0, 0))
     shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
     sd = ImageDraw.Draw(shadow)
     sd.rounded_rectangle(
-        (margin, margin + 5, margin + w, margin + h + 5),
-        radius=max(8, int(round((W.RADIUS + 6) * scale))),
-        fill=(0, 0, 0, 135)
+        (margin, margin + 6, margin + w, margin + h + 6),
+        radius=radius,
+        fill=(0, 0, 0, 80)
     )
-    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(5)))
+    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(8)))
     card = W.vertical_gradient((w, h), W.BG_TOP, W.BG_BOTTOM).convert("RGBA")
-    card.putalpha(W.rounded_mask((w, h), W.RADIUS * scale))
+    mask = W.rounded_mask((w, h), radius).point(lambda a: a)
+    card.putalpha(mask)
     img.alpha_composite(card, (margin, margin))
     d = ImageDraw.Draw(img)
+    d.rounded_rectangle(
+        (margin, margin, margin + w - 1, margin + h - 1),
+        radius=radius, outline=(255, 255, 255, 150), width=1
+    )
     d.line(
         (margin + int(14 * scale), margin + 1,
          margin + w - int(14 * scale), margin + 1),
-        fill=(255, 255, 255, 24), width=1
+        fill=(255, 255, 255, 80), width=1
     )
     d.text((margin + int(14 * scale), margin + int(12 * scale)),
            title, font=W.font(max(7, 12 * scale)), fill=W.FG)
@@ -194,180 +273,442 @@ def _small_button(img, d, rect, label, name, buttons, accent=False):
     font = W.font(max(8, int(hgt * 0.42)))
     d.rounded_rectangle(
         rect, radius=max(5, hgt // 2),
-        fill=(38, 86, 74, 255) if accent else (48, 52, 62, 255)
+        fill=(38, 104, 84, 255) if accent else (42, 50, 64, 255)
     )
     tw = d.textlength(label, font=font)
     d.text((rect[0] + (rect[2] - rect[0] - tw) / 2,
             rect[1] + hgt / 2),
-           label, font=font, fill=W.FG, anchor="lm")
+           label, font=font,
+           fill=(255, 255, 255) if accent else W.FG, anchor="lm")
     buttons[name] = rect
 
 
+def _draw_icon(d, x, y, size, kind, scale):
+    r = max(5, int(size * 0.18))
+    d.rounded_rectangle(
+        (x, y, x + size, y + size), radius=r,
+        fill=(255, 255, 255, 18), outline=(255, 255, 255, 38), width=1
+    )
+    cx, cy = x + size / 2, y + size / 2
+    line = max(1, int(round(1.6 * scale)))
+    accent = W.GOOD
+    if kind == "weather":
+        d.ellipse((cx - size * .18, cy - size * .18,
+                   cx + size * .18, cy + size * .18), fill=(242, 190, 78, 255))
+        for i in range(8):
+            ang = i * math.pi / 4
+            d.line((cx + math.cos(ang) * size * .24, cy + math.sin(ang) * size * .24,
+                    cx + math.cos(ang) * size * .31, cy + math.sin(ang) * size * .31),
+                   fill=(242, 190, 78, 255), width=line)
+    elif kind == "balance":
+        d.rounded_rectangle((cx - size * .22, cy - size * .14,
+                             cx + size * .22, cy + size * .16),
+                            radius=max(3, int(size * .06)), fill=(72, 123, 104, 255))
+        d.ellipse((cx - size * .05, cy - size * .05,
+                   cx + size * .05, cy + size * .05), fill=W.FG)
+    elif kind == "system":
+        d.rounded_rectangle((cx - size * .16, cy - size * .16,
+                             cx + size * .16, cy + size * .16),
+                            radius=3, outline=accent, width=line)
+        d.rounded_rectangle((cx - size * .07, cy - size * .07,
+                             cx + size * .07, cy + size * .07),
+                            radius=2, fill=(62, 112, 96, 255))
+    elif kind == "volume":
+        d.polygon((cx - size * .20, cy - size * .06, cx - size * .10, cy - size * .06,
+                   cx - size * .01, cy - size * .18, cx - size * .01, cy + size * .18,
+                   cx - size * .10, cy + size * .06, cx - size * .20, cy + size * .06),
+                  fill=accent)
+        for rr in (size * .12, size * .22):
+            d.arc((cx - rr, cy - rr, cx + rr, cy + rr), -55, 55, fill=accent, width=line)
+    elif kind == "music":
+        d.line((cx + size * .08, cy - size * .18, cx + size * .08, cy + size * .10),
+               fill=accent, width=line)
+        d.line((cx + size * .08, cy - size * .18, cx + size * .22, cy - size * .22),
+               fill=accent, width=line)
+        d.ellipse((cx - size * .02, cy + size * .06,
+                   cx + size * .16, cy + size * .22), fill=accent)
+    elif kind == "battery":
+        d.rounded_rectangle((cx - size * .22, cy - size * .12,
+                             cx + size * .20, cy + size * .12),
+                            radius=max(2, int(size * .04)), outline=accent, width=line)
+        d.rectangle((cx + size * .20, cy - size * .05,
+                     cx + size * .25, cy + size * .05), fill=accent)
+        d.rectangle((cx - size * .17, cy - size * .07,
+                     cx - size * .02, cy + size * .07), fill=accent)
+    elif kind == "calendar":
+        d.rounded_rectangle((cx - size * .20, cy - size * .18,
+                             cx + size * .20, cy + size * .18),
+                            radius=max(3, int(size * .05)), outline=accent, width=line)
+        d.line((cx - size * .20, cy - size * .06,
+                cx + size * .20, cy - size * .06), fill=accent, width=line)
+        for gx in (-.10, .02, .14):
+            d.line((cx + size * gx, cy + size * .02,
+                    cx + size * gx, cy + size * .13), fill=accent, width=line)
+
+
+def _is_tall(h, scale):
+    return h / max(scale, 0.01) > TILE_H * 1.5
+
+
+def _draw_spark(d, rect, values, color, width=1):
+    vals = [float(v or 0) for v in (values or [])]
+    if len(vals) < 2:
+        return
+    vals = vals[-60:]
+    x0, y0, x1, y1 = rect
+    hi = max(100.0, max(vals))
+    pts = []
+    for i, v in enumerate(vals):
+        px = x0 + (x1 - x0) * i / max(1, len(vals) - 1)
+        py = y1 - (y1 - y0) * min(hi, max(0, v)) / hi
+        pts.append((px, py))
+    d.line(pts, fill=color, width=max(1, int(width)))
+
+
+def _tile_shell(w, h, scale, title, subtitle, icon):
+    img, m, d = _card_shell(w, h, scale, "")
+    slot = ICON_SLOT * scale
+    ix, iy = m + 14 * scale, m + 30 * scale
+    _draw_icon(d, ix, iy, slot, icon, scale)
+    tx = ix + slot + 12 * scale
+    d.text((tx, m + 20 * scale), title,
+           font=W.font(max(7, 13 * scale)), fill=W.FG)
+    d.text((tx, m + 40 * scale), _ellipsis(
+        d, subtitle, W.font(max(7, 8 * scale)), w - (tx - m) - 12 * scale),
+        font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+    return img, m, d
+
+
+def render_weather(app, w: int, h: int, scale: float):
+    st = app.state()
+    img, m, d = _tile_shell(
+        w, h, scale, st.get("city") or "天气",
+        (st.get("desc") or "读取中…"), "weather"
+    )
+    temp = st.get("temp")
+    value = "—" if temp is None else f"{temp}°"
+    d.text((m + 14 * scale, m + 104 * scale), value,
+           font=W.font(max(7, 28 * scale)), fill=W.FG)
+    hi, lo = st.get("temp_max"), st.get("temp_min")
+    if hi is not None and lo is not None:
+        d.text((m + 14 * scale, m + 144 * scale), f"{hi}° / {lo}°",
+               font=W.font(max(7, 8 * scale)), fill=W.FG_DIM)
+    aqi = st.get("aqi")
+    if aqi is not None:
+        d.text((m + w - 14 * scale, m + 144 * scale), f"AQI {aqi}",
+               font=W.font(max(7, 8 * scale)), fill=W.aqi_color(aqi), anchor="ra")
+    if _is_tall(h, scale):
+        y = m + 188 * scale
+        for label, val in (
+            ("体感", st.get("feels")),
+            ("湿度", st.get("humidity")),
+            ("风", st.get("wind")),
+            ("降水", st.get("rain_prob")),
+        ):
+            d.text((m + 14 * scale, y), label,
+                   font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+            if val in (None, ""):
+                text = "—"
+            elif label in ("湿度", "降水"):
+                text = f"{val}%"
+            else:
+                text = str(val)
+            d.text((m + w - 14 * scale, y), _ellipsis(
+                d, text, W.font(max(7, 8 * scale)), w * 0.55),
+                font=W.font(max(7, 8 * scale)), fill=W.FG, anchor="ra")
+            y += 34 * scale
+    return img, (m, m), {}
+
+
+def render_balance(app, w: int, h: int, scale: float):
+    st = app.state()
+    cur = st.get("balance_currency") or "CNY"
+    total = st.get("balance_total")
+    img, m, d = _tile_shell(
+        w, h, scale, "DeepSeek",
+        "可用" if st.get("balance_available") is not False else "不可用",
+        "balance"
+    )
+    amount = "—" if total is None else W.human_money(total, cur)
+    d.text((m + 14 * scale, m + 104 * scale), amount,
+           font=W.font(max(7, 26 * scale)), fill=W.FG)
+    delta = st.get("balance_delta")
+    if delta is not None:
+        label = f"24h {'+' if delta >= 0 else '−'}{abs(delta):.2f}"
+        d.text((m + 14 * scale, m + 144 * scale), label,
+               font=W.font(max(7, 8 * scale)),
+               fill=W.GOOD if delta >= 0 else W.WARN)
+    d.text((m + w - 14 * scale, m + 144 * scale),
+           st.get("balance_updated") or "—",
+           font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT, anchor="ra")
+    if _is_tall(h, scale):
+        y = m + 188 * scale
+        for label, val in (
+            ("充值", st.get("balance_topped")),
+            ("赠送", st.get("balance_granted")),
+            ("状态", "可用" if st.get("balance_available") is not False else "不可用"),
+        ):
+            if val in (None, ""):
+                text = "—"
+            elif label in ("充值", "赠送"):
+                text = W.human_money(val, cur)
+            else:
+                text = str(val)
+            d.text((m + 14 * scale, y), label,
+                   font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+            d.text((m + w - 14 * scale, y), text,
+                   font=W.font(max(7, 8 * scale)), fill=W.FG_DIM, anchor="ra")
+            y += 34 * scale
+    return img, (m, m), {}
+
+
+def render_system(app, w: int, h: int, scale: float):
+    st = app.state()
+    wide = (w / max(scale, 0.01)) >= TILE_W * 1.5
+    img, m, d = _tile_shell(
+        w, h, scale, "系统",
+        st.get("disk_name") or "C:", "system"
+    )
+    rows = (
+        ("CPU", st.get("cpu", 0), st.get("cpu_history") or []),
+        ("内存", st.get("mem_pct", 0), st.get("mem_history") or []),
+        ("磁盘", st.get("disk_pct", 0), st.get("disk_history") or []),
+    )
+    colors = (W.GOOD, (242, 160, 84), (99, 170, 220))
+    if wide:
+        top = m + 102 * scale
+        col_w = (w - 28 * scale) / 3
+        for i, (label, value, hist) in enumerate(rows):
+            x = m + 14 * scale + i * col_w
+            d.text((x, top), label, font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+            d.text((x, top + 14 * scale), f"{value:.0f}%",
+                   font=W.font(max(7, 16 * scale)), fill=W.FG)
+            bar = (x, top + 38 * scale, x + col_w - 10 * scale, top + 42 * scale)
+            d.rounded_rectangle(bar, radius=2, fill=(255, 255, 255, 38))
+            d.rounded_rectangle(
+                (bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * min(100, max(0, value)) / 100,
+                 bar[3]), radius=2, fill=colors[i]
+            )
+    elif _is_tall(h, scale):
+        y = m + 104 * scale
+        for i, (label, value, hist) in enumerate(rows):
+            d.text((m + 14 * scale, y), label,
+                   font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+            d.text((m + w - 14 * scale, y), f"{value:.0f}%",
+                   font=W.font(max(7, 12 * scale)), fill=W.FG, anchor="ra")
+            bar = (m + 14 * scale, y + 18 * scale,
+                   m + w - 14 * scale, y + 22 * scale)
+            d.rounded_rectangle(bar, radius=2, fill=(255, 255, 255, 38))
+            d.rounded_rectangle(
+                (bar[0], bar[1],
+                 bar[0] + (bar[2] - bar[0]) * min(100, max(0, value)) / 100,
+                 bar[3]), radius=2, fill=colors[i]
+            )
+            _draw_spark(
+                d,
+                (m + 14 * scale, y + 28 * scale,
+                 m + w - 14 * scale, y + 82 * scale),
+                hist, colors[i], max(1, scale)
+            )
+            y += 94 * scale
+    else:
+        y = m + 100 * scale
+        for i, (label, value, hist) in enumerate(rows):
+            d.text((m + 14 * scale, y), label,
+                   font=W.font(max(7, 7 * scale)), fill=W.FG_FAINT)
+            d.text((m + w - 14 * scale, y), f"{value:.0f}%",
+                   font=W.font(max(7, 8 * scale)), fill=W.FG, anchor="ra")
+            bar = (m + 14 * scale, y + 12 * scale, m + w - 14 * scale, y + 15 * scale)
+            d.rounded_rectangle(bar, radius=2, fill=(255, 255, 255, 38))
+            d.rounded_rectangle(
+                (bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * min(100, max(0, value)) / 100,
+                 bar[3]), radius=2, fill=colors[i]
+            )
+            y += 30 * scale
+    return img, (m, m), {}
 def render_volume(app, w: int, h: int, scale: float):
-    img, m, d = _card_shell(w, h, scale, "音量")
-    buttons = {}
     st = getattr(app.extra, "volume", {}) if hasattr(app, "extra") else {}
-    dev = _ellipsis(d, st.get("device") or "默认输出设备",
-                    W.font(max(7, 9 * scale)), w - 28 * scale)
-    d.text((m + 14 * scale, m + 34 * scale), dev,
-           font=W.font(max(7, 9 * scale)), fill=W.FG_DIM)
+    img, m, d = _tile_shell(
+        w, h, scale, "音量",
+        st.get("device") or "默认输出设备", "volume"
+    )
+    buttons = {}
     master = st.get("master")
     muted = bool(st.get("muted"))
     pct = "--" if master is None else f"{int(round(master * 100))}%"
-    d.text((m + 14 * scale, m + 60 * scale), pct,
+    d.text((m + 14 * scale, m + 100 * scale), pct,
            font=W.font(max(7, 28 * scale)), fill=W.BAD if muted else W.FG)
-    d.text((m + 14 * scale, m + 94 * scale),
+    d.text((m + 14 * scale, m + 140 * scale),
            "已静音" if muted else "主音量",
-           font=W.font(max(7, 9 * scale)), fill=W.BAD if muted else W.FG_FAINT)
-    btn_y = m + 66 * scale
-    _small_button(img, d, (m + w - 86 * scale, btn_y,
-                           m + w - 50 * scale, btn_y + 22 * scale),
+           font=W.font(max(7, 8 * scale)), fill=W.BAD if muted else W.FG_FAINT)
+    btn_y = m + 96 * scale
+    _small_button(img, d, (m + w - 70 * scale, btn_y,
+                           m + w - 42 * scale, btn_y + 20 * scale),
                   "−", "vol_down", buttons)
-    _small_button(img, d, (m + w - 46 * scale, btn_y,
-                           m + w - 14 * scale, btn_y + 22 * scale),
+    _small_button(img, d, (m + w - 38 * scale, btn_y,
+                           m + w - 10 * scale, btn_y + 20 * scale),
                   "+", "vol_up", buttons)
-    _small_button(img, d, (m + w - 86 * scale, btn_y + 28 * scale,
-                           m + w - 14 * scale, btn_y + 50 * scale),
+    _small_button(img, d, (m + w - 70 * scale, btn_y + 25 * scale,
+                           m + w - 10 * scale, btn_y + 45 * scale),
                   "取消静音" if muted else "静音",
                   "vol_mute", buttons, accent=muted)
-    y = m + 120 * scale
-    sessions = (st.get("sessions") or [])[:3]
+    sessions = (st.get("sessions") or [])[:5 if _is_tall(h, scale) else 2]
     if not sessions:
-        d.text((m + 14 * scale, y), "暂无活跃音频会话",
-               font=W.font(max(7, 9 * scale)), fill=W.FG_FAINT)
+        d.text((m + 14 * scale, m + 158 * scale), "暂无活跃音频会话",
+               font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+        if _is_tall(h, scale):
+            y = m + 196 * scale
+            for _ in range(3):
+                d.line((m + 14 * scale, y + 22 * scale,
+                        m + w - 14 * scale, y + 22 * scale),
+                       fill=(255, 255, 255, 22), width=1)
+                d.text((m + 14 * scale, y), "应用音量",
+                       font=W.font(max(7, 7 * scale)), fill=W.FG_FAINT)
+                d.text((m + w - 14 * scale, y), "—",
+                       font=W.font(max(7, 7 * scale)), fill=W.FG_FAINT, anchor="ra")
+                y += 42 * scale
+    y = m + 152 * scale
+    step = 30 * scale if _is_tall(h, scale) else 18 * scale
     for row in sessions:
         name = _ellipsis(d, row.get("name") or "应用",
-                         W.font(max(7, 9 * scale)), w - 112 * scale)
+                         W.font(max(7, 8 * scale)), w - 104 * scale)
         d.text((m + 14 * scale, y), name,
-               font=W.font(max(7, 9 * scale)), fill=W.FG_DIM)
+               font=W.font(max(7, 8 * scale)), fill=W.FG_DIM)
         vol = int(round(float(row.get("volume") or 0) * 100))
-        d.text((m + w - 100 * scale, y), f"{vol}%",
-               font=W.font(max(7, 9 * scale)), fill=W.FG)
-        _small_button(img, d, (m + w - 54 * scale, y - 6 * scale,
-                               m + w - 32 * scale, y + 12 * scale),
+        d.text((m + w - 72 * scale, y), f"{vol}%",
+               font=W.font(max(7, 8 * scale)), fill=W.FG)
+        _small_button(img, d, (m + w - 44 * scale, y - 5 * scale,
+                               m + w - 28 * scale, y + 10 * scale),
                       "−", f"volapp:{row.get('pid')}:down", buttons)
-        _small_button(img, d, (m + w - 28 * scale, y - 6 * scale,
-                               m + w - 6 * scale, y + 12 * scale),
+        _small_button(img, d, (m + w - 24 * scale, y - 5 * scale,
+                               m + w - 8 * scale, y + 10 * scale),
                       "+", f"volapp:{row.get('pid')}:up", buttons)
-        y += 20 * scale
+        y += step
     return img, (m, m), buttons
 
 
 def render_music(app, w: int, h: int, scale: float):
-    img, m, d = _card_shell(w, h, scale, "音乐")
-    buttons = {}
     st = getattr(app.extra, "media", {}) if hasattr(app, "extra") else {}
-    title = st.get("title") or ""
-    artist = st.get("artist") or ""
+    title = st.get("title") or "音乐"
+    artist = st.get("artist") or "未在播放"
     status = st.get("status") or ""
-    if not title:
-        d.text((m + 14 * scale, m + 44 * scale), "未在播放",
-               font=W.font(max(7, 16 * scale)), fill=W.FG_DIM)
-        d.text((m + 14 * scale, m + 70 * scale),
+    img, m, d = _tile_shell(w, h, scale, title, artist, "music")
+    buttons = {}
+    if not st.get("title"):
+        d.text((m + 14 * scale, m + 104 * scale), "未在播放",
+               font=W.font(max(7, 14 * scale)), fill=W.FG_DIM)
+        d.text((m + 14 * scale, m + 132 * scale),
                st.get("error") or "打开任意播放器后自动出现",
-               font=W.font(max(7, 9 * scale)), fill=W.FG_FAINT)
-    else:
-        d.text((m + 14 * scale, m + 42 * scale),
-               _ellipsis(d, title, W.font(max(7, 15 * scale)), w - 28 * scale),
-               font=W.font(max(7, 15 * scale)), fill=W.FG)
-        d.text((m + 14 * scale, m + 66 * scale),
-               _ellipsis(d, artist, W.font(max(7, 10 * scale)), w - 28 * scale),
-               font=W.font(max(7, 10 * scale)), fill=W.FG_DIM)
-    d.text((m + 14 * scale, m + 92 * scale),
+               font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+        by = m + h - 42 * scale
+        _small_button(img, d, (m + 14 * scale, by, m + 62 * scale, by + 26 * scale),
+                      "<<", "media_prev", buttons)
+        _small_button(img, d, (m + 70 * scale, by, m + 122 * scale, by + 26 * scale),
+                      "播放", "media_play", buttons, accent=True)
+        _small_button(img, d, (m + 130 * scale, by, m + 178 * scale, by + 26 * scale),
+                      ">>", "media_next", buttons)
+        return img, (m, m), buttons
+    d.text((m + 14 * scale, m + 100 * scale),
            {"Playing": "正在播放", "Paused": "已暂停"}.get(status, status or ""),
-           font=W.font(max(7, 9 * scale)), fill=W.GOOD if status == "Playing" else W.FG_FAINT)
-    # 歌词：当前行亮色，下一行淡色；没有歌词时给一句状态，不占额外空间
-    if title:
-        try:
-            current_line, next_line = app.extra.lyric_pair(st.get("position"))
-        except Exception:
-            current_line, next_line = "", ""
-        if current_line:
-            d.text((m + 14 * scale, m + 108 * scale),
-                   _ellipsis(d, current_line, W.font(max(7, 10 * scale)), w - 28 * scale),
-                   font=W.font(max(7, 10 * scale)), fill=W.FG)
-            if next_line:
-                d.text((m + 14 * scale, m + 128 * scale),
-                       _ellipsis(d, next_line, W.font(max(7, 8 * scale)), w - 28 * scale),
-                       font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
-        else:
-            loading = bool(getattr(app.extra, "lyric_loading", False))
-            d.text((m + 14 * scale, m + 110 * scale),
-                   "歌词加载中…" if loading else "暂无歌词",
+           font=W.font(max(7, 8 * scale)),
+           fill=W.GOOD if status == "Playing" else W.FG_FAINT)
+    if w / max(scale, 0.01) > TILE_W * 1.5 or _is_tall(h, scale):
+        lyric = st.get("lyric") or st.get("album") or ""
+        if lyric:
+            d.text((m + 14 * scale, m + 126 * scale),
+                   _ellipsis(d, lyric, W.font(max(7, 8 * scale)), w - 28 * scale),
+                   font=W.font(max(7, 8 * scale)), fill=W.FG_DIM)
+        if _is_tall(h, scale):
+            d.text((m + 14 * scale, m + 168 * scale), "当前播放",
                    font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
     by = m + h - 42 * scale
-    _small_button(img, d, (m + 14 * scale, by, m + 66 * scale, by + 26 * scale),
+    _small_button(img, d, (m + 14 * scale, by, m + 62 * scale, by + 26 * scale),
                   "<<", "media_prev", buttons)
-    _small_button(img, d, (m + 74 * scale, by, m + 126 * scale, by + 26 * scale),
+    _small_button(img, d, (m + 70 * scale, by, m + 122 * scale, by + 26 * scale),
                   "播放", "media_play", buttons, accent=True)
-    _small_button(img, d, (m + 134 * scale, by, m + 186 * scale, by + 26 * scale),
+    _small_button(img, d, (m + 130 * scale, by, m + 178 * scale, by + 26 * scale),
                   ">>", "media_next", buttons)
     return img, (m, m), buttons
 
 
 def render_battery(app, w: int, h: int, scale: float):
-    img, m, d = _card_shell(w, h, scale, "蓝牙电量")
     st = getattr(app.extra, "battery", []) if hasattr(app, "extra") else []
-    if not st:
-        d.text((m + 14 * scale, m + 42 * scale), "暂无可读电量",
+    item = st[0] if st else {}
+    name = item.get("name") or "蓝牙设备"
+    pct = item.get("percent")
+    img, m, d = _tile_shell(
+        w, h, scale, "蓝牙电量", name, "battery"
+    )
+    if pct is None:
+        d.text((m + 14 * scale, m + 104 * scale), "暂无可读电量",
                font=W.font(max(7, 13 * scale)), fill=W.FG_DIM)
-        d.text((m + 14 * scale, m + 66 * scale),
-               _ellipsis(d, "经典蓝牙没有通用电量接口",
-                         W.font(max(7, 8 * scale)), w - 28 * scale),
-               font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+        d.text((m + 14 * scale, m + 130 * scale), "经典蓝牙没有通用电量接口",
+               font=W.font(max(7, 7 * scale)), fill=W.FG_FAINT)
+        if _is_tall(h, scale):
+            y = m + 190 * scale
+            for _ in range(2):
+                d.line((m + 14 * scale, y + 24 * scale,
+                        m + w - 14 * scale, y + 24 * scale),
+                       fill=(255, 255, 255, 22), width=1)
+                d.text((m + 14 * scale, y), "设备待连接",
+                       font=W.font(max(7, 7 * scale)), fill=W.FG_FAINT)
+                y += 54 * scale
         return img, (m, m), {}
-    y = m + 38 * scale
-    for item in st[:2]:
-        name = _ellipsis(d, item.get("name") or "蓝牙设备",
-                         W.font(max(7, 9 * scale)), w - 80 * scale)
-        d.text((m + 14 * scale, y), name, font=W.font(max(7, 9 * scale)), fill=W.FG_DIM)
-        pct = item.get("percent")
-        d.text((m + w - 58 * scale, y),
-               "--" if pct is None else f"{pct}%",
-               font=W.font(max(7, 13 * scale)),
-               fill=W.GOOD if (pct or 0) > 20 else W.WARN)
-        bar = (m + 14 * scale, y + 18 * scale, m + w - 14 * scale, y + 24 * scale)
-        d.rounded_rectangle(bar, radius=3, fill=(38, 42, 50, 255))
-        if pct is not None:
-            d.rounded_rectangle(
-                (bar[0], bar[1],
-                 bar[0] + (bar[2] - bar[0]) * max(0, min(100, pct)) / 100,
-                 bar[3]), radius=3, fill=W.GOOD if pct > 20 else W.WARN
-            )
-        y += 44 * scale
+    d.text((m + 14 * scale, m + 100 * scale), f"{pct}%",
+           font=W.font(max(7, 26 * scale)), fill=W.GOOD if pct > 20 else W.WARN)
+    bar = (m + 14 * scale, m + 146 * scale, m + w - 14 * scale, m + 152 * scale)
+    d.rounded_rectangle(bar, radius=3, fill=(255, 255, 255, 38))
+    d.rounded_rectangle(
+        (bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * max(0, min(100, pct)) / 100, bar[3]),
+        radius=3, fill=W.GOOD if pct > 20 else W.WARN
+    )
     return img, (m, m), {}
 
 
 def render_calendar(app, w: int, h: int, scale: float):
-    img, m, d = _card_shell(w, h, scale, "日历")
     st = getattr(app.extra, "calendar", {}) if hasattr(app, "extra") else {}
-    d.text((m + 14 * scale, m + 38 * scale),
-           st.get("today") or time.strftime("%m月%d日"),
-           font=W.font(max(7, 15 * scale)), fill=W.FG)
+    img, m, d = _tile_shell(
+        w, h, scale, "日历", st.get("name") or "我的日历", "calendar"
+    )
+    day = st.get("today") or time.strftime("%m月%d日")
+    d.text((m + 14 * scale, m + 100 * scale), day,
+           font=W.font(max(7, 18 * scale)), fill=W.FG)
     events = st.get("events") or []
     if not events:
-        d.text((m + 14 * scale, m + 66 * scale),
+        d.text((m + 14 * scale, m + 140 * scale),
                _ellipsis(d, st.get("error") or "最近没有事件",
-                         W.font(max(7, 9 * scale)), w - 28 * scale),
-               font=W.font(max(7, 9 * scale)), fill=W.FG_FAINT)
+                         W.font(max(7, 8 * scale)), w - 28 * scale),
+               font=W.font(max(7, 8 * scale)), fill=W.FG_FAINT)
+        if _is_tall(h, scale):
+            y = m + 188 * scale
+            for _ in range(3):
+                d.line((m + 14 * scale, y + 22 * scale,
+                        m + w - 14 * scale, y + 22 * scale),
+                       fill=(255, 255, 255, 22), width=1)
+                d.text((m + 14 * scale, y), "暂无安排",
+                       font=W.font(max(7, 7 * scale)), fill=W.FG_FAINT)
+                y += 46 * scale
         return img, (m, m), {}
-    y = m + 66 * scale
-    when_font = W.font(max(7, 8 * scale))
-    title_font = W.font(max(7, 9 * scale))
-    for ev in events[:3]:
+    y = m + 132 * scale
+    limit = 5 if _is_tall(h, scale) else 2
+    step = 46 * scale if _is_tall(h, scale) else 22 * scale
+    for ev in events[:limit]:
         when = ev.get("when") or ""
         d.text((m + 14 * scale, y), when,
-               font=when_font, fill=W.FG_FAINT)
-        title_x = m + 14 * scale + d.textlength(when, font=when_font) + 6 * scale
-        d.text((title_x, y),
-               _ellipsis(d, ev.get("title") or "（无标题）", title_font,
-                         w - (title_x - m) - 8 * scale),
-               font=title_font, fill=W.FG_DIM)
-        y += 26 * scale
+               font=W.font(max(7, 7 * scale)), fill=W.FG_FAINT)
+        x = m + 14 * scale + d.textlength(when, font=W.font(max(7, 7 * scale))) + 6 * scale
+        d.text((x, y),
+               _ellipsis(d, ev.get("title") or "（无标题）",
+                         W.font(max(7, 8 * scale)), m + w - 14 * scale - x),
+               font=W.font(max(7, 8 * scale)), fill=W.FG_DIM)
+        y += step
     return img, (m, m), {}
 
 
 CUSTOM_RENDERERS = {
+    "weather": render_weather,
+    "balance": render_balance,
+    "system": render_system,
     "volume": render_volume,
     "music": render_music,
     "battery": render_battery,
@@ -376,72 +717,85 @@ CUSTOM_RENDERERS = {
 
 
 class CardWindow:
-    def __init__(self, app: "CardApp", key: str, rect, label: str,
-                 card_x: int, card_y: int, zoom: float = 1.0):
+    def __init__(self, app: "CardApp", key: str, label: str,
+                 card_x: int, card_y: int, span):
         self.app = app
         self.key = key
-        self.rect = rect
         self.label = label
-        self.kind = "crop" if rect is not None else "custom"
-        self.zoom = max(0.6, min(2.2, float(zoom or 1.0)))
-        self.scale = app.scale * self.zoom
+        self.native = app.native_desktop
+        self.span = (max(1, int(span[0])), max(1, int(span[1])))
+        self.col = 0
+        self.row = 0
+        self.kind = "tile"
+        self.zoom = 1.0
+        self.scale = app.scale
         self.card_x = int(card_x)
         self.card_y = int(card_y)
-        if self.kind == "custom":
-            cw, ch = CUSTOM_SPECS[key]
-            self.card_w = max(1, int(round(cw * self.scale)))
-            self.card_h = max(1, int(round(ch * self.scale)))
-        else:
-            self.card_w = max(1, int(round(rect[2] * self.scale)))
-            self.card_h = max(1, int(round(rect[3] * self.scale)))
+        self.card_w, self.card_h = app.tile_pixels(self.span)
         self.image = None
         self.offset = (0, 0)
         self.buttons: dict = {}
         self.pressed = None
         self.dragging = False
         self.drag_started = False
-        self.resizing = False
-        self.resize_origin = (0, 0)
-        self.resize_base = self.zoom
-        self.resize_last = 0.0
-        self.resize_pending = 0.0
-        self.resize_snapshot = None
-        self.resize_base_card = (self.card_w, self.card_h)
-        self.resize_base_offset = (0, 0)
         self.visible = True
         self.drag_origin = (0, 0)
         self.win_origin = (0, 0)
         self.hover = None
 
-        if self.kind == "custom":
-            image, offset, buttons = app.render_custom(
-                key, self.card_w, self.card_h, self.scale
-            )
-        else:
-            image, offset, buttons = app.crop_card(rect, self.scale)
-        self.image = image
-        self.offset = offset
-        self.buttons = buttons
-        self.image = self._with_grip(self.image)
+        image, offset, buttons = app.render_custom(
+            key, self.card_w, self.card_h, self.scale
+        )
+        image = self._with_grip(image)
+        left, top = offset
+        self.image = image.crop((left, top, left + self.card_w, top + self.card_h))
+        self.offset = (0, 0)
+        self.buttons = {
+            name: (x0 - left, y0 - top, x1 - left, y1 - top)
+            for name, (x0, y0, x1, y1) in buttons.items()
+        }
+        self.paint_buf = None
+        self.paint_bmi = None
 
         hinst = W.kernel32.GetModuleHandleW(None)
-        ex = (W.WS_EX_LAYERED | W.WS_EX_TOOLWINDOW | W.WS_EX_NOACTIVATE |
-              W.WS_EX_TOPMOST)
-        w, h = self.image.size
-        self.hwnd = _user32.CreateWindowExW(
-            ex, CARD_CLASS, f"LumenCard:{key}", W.WS_POPUP,
-            self.card_x - self.offset[0], self.card_y - self.offset[1],
-            w, h, None, None, hinst, None
-        )
-        if not self.hwnd:
-            raise OSError(f"CreateWindowExW(card) 失败: {ctypes.get_last_error()}")
-        CARD_WINDOWS[self.hwnd] = self
-        _user32.ShowWindow(self.hwnd, W.SW_SHOWNOACTIVATE)
-        self.set_card_pos(self.card_x, self.card_y)
-        self.present()
+        if self.native:
+            px, py = app.screen_to_parent(self.card_x, self.card_y)
+            self.hwnd = _user32.CreateWindowExW(
+                0, "STATIC", f"LumenCard:{key}",
+                WS_CHILD | WS_VISIBLE | 0x0000000E | 0x00000200,
+                px, py, self.card_w, self.card_h,
+                app.progman, None, hinst, None
+            )
+            if not self.hwnd:
+                raise OSError(f"CreateWindowExW(card) 失败: {ctypes.get_last_error()}")
+            CARD_WINDOWS[self.hwnd] = self
+            self.old_proc = _user32.SetWindowLongPtrW(
+                self.hwnd, -4, ctypes.cast(CARD_WNDPROC, ctypes.c_void_p).value
+            )
+            self.apply_region()
+            self.set_paint_image(self.image)
+            _user32.ShowWindow(self.hwnd, W.SW_SHOWNOACTIVATE)
+            self.set_card_pos(self.card_x, self.card_y)
+        else:
+            self.old_proc = None
+            ex = (W.WS_EX_LAYERED | W.WS_EX_TOOLWINDOW | W.WS_EX_NOACTIVATE |
+                  W.WS_EX_TOPMOST)
+            self.hwnd = _user32.CreateWindowExW(
+                ex, CARD_CLASS, f"LumenCard:{key}", W.WS_POPUP,
+                self.card_x, self.card_y, self.card_w, self.card_h,
+                None, None, hinst, None
+            )
+            if not self.hwnd:
+                raise OSError(f"CreateWindowExW(card) 失败: {ctypes.get_last_error()}")
+            CARD_WINDOWS[self.hwnd] = self
+            _user32.ShowWindow(self.hwnd, W.SW_SHOWNOACTIVATE)
+            self.set_card_pos(self.card_x, self.card_y)
+            self.present()
 
     # -- 绘制 ---------------------------------------------------------------
     def _with_grip(self, image):
+        if not self.app.can_span(self.key):
+            return image
         image = image.copy()
         d = ImageDraw.Draw(image)
         x0 = self.offset[0] + self.card_w
@@ -453,23 +807,81 @@ class CardWindow:
             )
         return image
 
-    def update_image(self, image, offset, buttons) -> None:
-        old_size = self.image.size if self.image else (0, 0)
-        self.image = self._with_grip(image)
-        self.offset = offset
-        self.buttons = buttons
-        if self.image.size != old_size:
-            w, h = self.image.size
-            self.app.ensure_zorder(self)
-            _user32.SetWindowPos(
-                self.hwnd, self.app.current_zorder(), 0, 0, w, h,
-                W.SWP_NOMOVE | W.SWP_NOACTIVATE
-            )
-            self.set_card_pos(self.card_x, self.card_y)
+    def apply_region(self) -> None:
+        radius = max(8, int(round(CARD_THEME["RADIUS"] * self.scale)))
+        rgn = _gdi32.CreateRoundRectRgn(0, 0, self.card_w + 1, self.card_h + 1,
+                                        radius * 2, radius * 2)
+        if rgn:
+            _user32.SetWindowRgn(self.hwnd, rgn, True)
+
+    def set_paint_image(self, image: Image.Image) -> None:
+        rgb = image.convert("RGB")
+        w, h = rgb.size
+        stride = ((w * 3 + 3) // 4) * 4
+        rows = []
+        raw = rgb.tobytes("raw", "BGR")
+        for y in range(h):
+            row = raw[y * w * 3:(y + 1) * w * 3]
+            rows.append(row + b"\x00" * (stride - len(row)))
+        data = b"".join(rows)
+        bmi = W.BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(W.BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 24
+        bmi.bmiHeader.biCompression = 0
+        bmi.bmiHeader.biSizeImage = len(data)
+        hdc = _user32.GetDC(self.hwnd)
+        bits = ctypes.c_void_p()
+        hbm = _gdi32.CreateDIBSection(
+            hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0
+        )
+        if hbm and bits:
+            ctypes.memmove(bits, data, len(data))
+            old = _user32.SendMessageW(self.hwnd, 0x0172, 0, hbm)
+            if old:
+                _gdi32.DeleteObject(old)
+        _user32.ReleaseDC(self.hwnd, hdc)
         self.present()
 
+    def paint(self) -> None:
+        pass
+
+    def update_image(self, image, offset, buttons) -> None:
+        old_size = self.image.size if self.image else (0, 0)
+        image = self._with_grip(image)
+        left, top = offset
+        self.image = image.crop((left, top, left + self.card_w, top + self.card_h))
+        self.buttons = {
+            name: (x0 - left, y0 - top, x1 - left, y1 - top)
+            for name, (x0, y0, x1, y1) in buttons.items()
+        }
+        self.offset = (0, 0)
+        if self.native:
+            if (self.card_w, self.card_h) != old_size:
+                _user32.SetWindowPos(
+                    self.hwnd, 0, 0, 0, self.card_w, self.card_h,
+                    W.SWP_NOMOVE | W.SWP_NOACTIVATE
+                )
+                self.apply_region()
+                self.set_card_pos(self.card_x, self.card_y)
+            self.set_paint_image(self.image)
+        else:
+            if (self.card_w, self.card_h) != old_size:
+                _user32.SetWindowPos(
+                    self.hwnd, self.app.current_zorder(), 0, 0,
+                    self.card_w, self.card_h,
+                    W.SWP_NOMOVE | W.SWP_NOACTIVATE
+                )
+                self.set_card_pos(self.card_x, self.card_y)
+            self.present()
+
     def present(self) -> None:
-        present_layered(self.hwnd, self.image)
+        if self.native:
+            _user32.InvalidateRect(self.hwnd, None, False)
+        else:
+            present_layered(self.hwnd, self.image)
 
     # -- 位置 ---------------------------------------------------------------
     def set_card_pos(self, x: int, y: int) -> None:
@@ -477,35 +889,43 @@ class CardWindow:
         x = max(left, min(int(x), max(left, right - self.card_w)))
         y = max(top, min(int(y), max(top, bottom - self.card_h)))
         self.card_x, self.card_y = x, y
-        self.app.ensure_zorder(self)
-        _user32.SetWindowPos(
-            self.hwnd, self.app.current_zorder(),
-            x - self.offset[0], y - self.offset[1], 0, 0,
-            W.SWP_NOSIZE | W.SWP_NOACTIVATE
-        )
+        if self.native:
+            px, py = self.app.screen_to_parent(x, y)
+            _user32.SetWindowPos(
+                self.hwnd, 0, px, py, 0, 0,
+                W.SWP_NOSIZE | W.SWP_NOACTIVATE
+            )
+        else:
+            self.app.ensure_zorder(self)
+            _user32.SetWindowPos(
+                self.hwnd, self.app.current_zorder(), x, y, 0, 0,
+                W.SWP_NOSIZE | W.SWP_NOACTIVATE
+            )
 
     def set_visible(self, visible: bool) -> None:
         self.visible = bool(visible)
         if self.visible:
             _user32.ShowWindow(self.hwnd, W.SW_SHOWNOACTIVATE)
-            self.app.ensure_zorder(self)
-            _user32.SetWindowPos(
-                self.hwnd, self.app.current_zorder(), 0, 0, 0, 0,
-                W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE |
-                W.SWP_SHOWWINDOW
-            )
+            if not self.native:
+                self.app.ensure_zorder(self)
+                _user32.SetWindowPos(
+                    self.hwnd, self.app.current_zorder(), 0, 0, 0, 0,
+                    W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE |
+                    W.SWP_SHOWWINDOW
+                )
         else:
             _user32.ShowWindow(self.hwnd, W.SW_HIDE)
 
     # -- 命中 ---------------------------------------------------------------
     def hit(self, px: int, py: int):
-        gx = self.offset[0] + self.card_w
-        gy = self.offset[1] + self.card_h
-        if px >= gx - 14 and py >= gy - 14:
-            return "__resize__"
         for name, (x0, y0, x1, y1) in self.buttons.items():
             if x0 <= px <= x1 and y0 <= py <= y1:
                 return name
+        if self.app.can_span(self.key):
+            gx = self.offset[0] + self.card_w
+            gy = self.offset[1] + self.card_h
+            if px >= gx - 18 and py >= gy - 18:
+                return "__span__"
         return None
 
     def _alpha_at(self, px: int, py: int) -> int:
@@ -530,8 +950,8 @@ class CardWindow:
             rect = W.RECT()
             _user32.GetWindowRect(self.hwnd, ctypes.byref(rect))
             name = self.hit(pos.x - rect.left, pos.y - rect.top)
-            if name == "__resize__":
-                cursor = W.IDC_SIZENWSE
+            if name == "__span__":
+                cursor = W.IDC_HAND
             elif name:
                 cursor = W.IDC_HAND
             elif self.app.locked:
@@ -543,17 +963,6 @@ class CardWindow:
         if msg == W.WM_LBUTTONDOWN:
             x, y = _signed_x(lparam), _signed_y(lparam)
             self.pressed = self.hit(x, y)
-            if self.pressed == "__resize__" and not self.app.locked:
-                cur = W.POINT()
-                _user32.GetCursorPos(ctypes.byref(cur))
-                self.resize_origin = (cur.x, cur.y)
-                self.resize_base = self.zoom
-                self.resize_snapshot = self.image.copy()
-                self.resize_base_card = (self.card_w, self.card_h)
-                self.resize_base_offset = self.offset
-                self.resizing = True
-                _user32.SetCapture(self.hwnd)
-                return 0
             if self.pressed is None and not self.app.locked:
                 cur = W.POINT()
                 _user32.GetCursorPos(ctypes.byref(cur))
@@ -565,28 +974,9 @@ class CardWindow:
                 self.drag_started = False
                 _user32.SetCapture(self.hwnd)
                 self.app.begin_drag(self)
-                self.app.ensure_zorder(self)
-                _user32.SetWindowPos(
-                    self.hwnd, self.app.current_zorder(), 0, 0, 0, 0,
-                    W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE
-                )
             return 0
         if msg == W.WM_MOUSEMOVE:
             x, y = _signed_x(lparam), _signed_y(lparam)
-            if self.resizing:
-                cur = W.POINT()
-                _user32.GetCursorPos(ctypes.byref(cur))
-                dx = cur.x - self.resize_origin[0]
-                dy = cur.y - self.resize_origin[1]
-                target = self.resize_base * (1.0 + (dx + dy) / 700.0)
-                target = max(0.6, min(2.2, target))
-                now = time.time()
-                if now - self.resize_last >= 0.016:
-                    self.resize_last = now
-                    self.app.preview_card_zoom(self, target)
-                else:
-                    self.resize_pending = target
-                return 0
             if self.dragging:
                 cur = W.POINT()
                 _user32.GetCursorPos(ctypes.byref(cur))
@@ -595,10 +985,8 @@ class CardWindow:
                 if not self.drag_started and abs(dx) + abs(dy) < 4:
                     return 0
                 self.drag_started = True
-                _user32.SetWindowPos(
-                    self.hwnd, 0,
-                    self.win_origin[0] + dx, self.win_origin[1] + dy,
-                    0, 0, W.SWP_NOSIZE | W.SWP_NOZORDER | W.SWP_NOACTIVATE
+                self.app.move_card_window(
+                    self, self.win_origin[0] + dx, self.win_origin[1] + dy
                 )
                 self.app.update_drag_feedback(self)
                 return 0
@@ -608,15 +996,6 @@ class CardWindow:
                 self.app.set_hover(name)
             return 0
         if msg == W.WM_LBUTTONUP:
-            if self.resizing:
-                self.resizing = False
-                final_zoom = self.resize_pending or self.zoom
-                self.resize_pending = 0.0
-                self.resize_snapshot = None
-                self.app.set_card_zoom(self, final_zoom)
-                _user32.ReleaseCapture()
-                self.app.save_layout()
-                return 0
             if self.dragging:
                 started = self.drag_started
                 self.dragging = False
@@ -630,7 +1009,10 @@ class CardWindow:
             if self.pressed:
                 x, y = _signed_x(lparam), _signed_y(lparam)
                 if self.hit(x, y) == self.pressed:
-                    self.app.action(self.pressed)
+                    if self.pressed == "__span__":
+                        self.app.toggle_span(self)
+                    else:
+                        self.app.action(self.pressed)
                 self.pressed = None
             return 0
         if msg == W.WM_CAPTURECHANGED:
@@ -638,9 +1020,6 @@ class CardWindow:
                 self.app.cancel_drag(self)
             self.dragging = False
             self.drag_started = False
-            self.resizing = False
-            self.resize_pending = 0.0
-            self.resize_snapshot = None
             self.pressed = None
             return 0
         if msg == W.WM_RBUTTONUP:
@@ -652,18 +1031,23 @@ class CardWindow:
         if msg == W.WM_DESTROY:
             CARD_WINDOWS.pop(self.hwnd, None)
             return 0
+        old = getattr(self, "old_proc", None)
+        if old:
+            return _user32.CallWindowProcW(old, self.hwnd, msg, wparam, lparam)
         return _user32.DefWindowProcW(self.hwnd, msg, wparam, lparam)
 
 
 def card_wndproc(hwnd, msg, wparam, lparam):
     card = CARD_WINDOWS.get(hwnd)
-    if card is None:
-        return _user32.DefWindowProcW(hwnd, msg, wparam, lparam)
     try:
-        return card.handle(msg, wparam, lparam)
+        if card is not None:
+            return card.handle(msg, wparam, lparam)
     except Exception:
         W.log("[cards] card wndproc 异常:\n" + traceback.format_exc())
-        return _user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+    old = getattr(card, "old_proc", None) if card is not None else None
+    if old:
+        return _user32.CallWindowProcW(old, hwnd, msg, wparam, lparam)
+    return _user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
 
 class LayeredOverlay:
@@ -968,6 +1352,7 @@ class CardHost:
         _user32.AppendMenuW(menu, W.MF_STRING, 2001,
                             "隐藏卡片" if self.app.visible else "显示卡片")
         _user32.AppendMenuW(menu, W.MF_STRING, 2002, "重置卡片位置")
+        _user32.AppendMenuW(menu, W.MF_STRING, 2008, "整理卡片间距")
         _user32.AppendMenuW(
             menu,
             W.MF_STRING | (W.MF_CHECKED if self.app.locked else 0),
@@ -977,7 +1362,8 @@ class CardHost:
         if card is not None:
             _user32.AppendMenuW(menu, W.MF_SEPARATOR, 0, None)
             _user32.AppendMenuW(menu, W.MF_STRING, 2006, "隐藏这张卡")
-            _user32.AppendMenuW(menu, W.MF_STRING, 2007, "重置这张卡大小")
+            if self.app.can_span(card.key):
+                _user32.AppendMenuW(menu, W.MF_STRING, 2007, "切换卡片大小")
         _user32.AppendMenuW(menu, W.MF_SEPARATOR, 0, None)
         _user32.AppendMenuW(menu, W.MF_STRING, 2004, "退出")
         pos = W.POINT()
@@ -995,6 +1381,9 @@ class CardHost:
             self.app.toggle_visible()
         elif cmd == 2002:
             self.app.reset_layout()
+        elif cmd == 2008:
+            self.app.tidy_layout()
+            self.app.refresh()
         elif cmd == 2003:
             self.app.toggle_lock()
         elif cmd == 2005:
@@ -1002,7 +1391,7 @@ class CardHost:
         elif cmd == 2006 and card is not None:
             self.app.hide_card(card)
         elif cmd == 2007 and card is not None:
-            self.app.reset_card_zoom(card)
+            self.app.toggle_span(card)
         elif cmd == 2004:
             self.app.quit()
             return
@@ -1175,72 +1564,9 @@ def _parse_ics_events(text: str, days: int = 7) -> list[dict]:
     return result
 
 
-_LRC_RE = re.compile(r"\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
-_LYRICS_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DesktopCards/1",
-    "Referer": "https://music.163.com/",
-}
-
-
-def _parse_lrc(text: str) -> list:
-    """把 LRC 文本解析成 [(秒, 歌词)]，按时间排序，跳过空行和元信息。"""
-    entries = []
-    for line in (text or "").splitlines():
-        stamps = list(_LRC_RE.finditer(line))
-        if not stamps:
-            continue
-        content = _LRC_RE.sub("", line).strip()
-        if not content:
-            continue
-        for match in stamps:
-            minute, second, frac = match.group(1), match.group(2), match.group(3)
-            sec = int(minute) * 60 + int(second)
-            if frac:
-                sec += int(frac) / (1000 if len(frac) == 3 else 100)
-            entries.append((float(sec), content))
-    entries.sort(key=lambda item: item[0])
-    deduped = []
-    for sec, content in entries:
-        if not deduped or deduped[-1][0] != sec or deduped[-1][1] != content:
-            deduped.append((sec, content))
-    return deduped
-
-
-def _fetch_lyrics(title: str, artist: str) -> list:
-    """按歌名 + 歌手去网易云找 LRC 歌词；找不到返回空列表，不影响播放器卡片。"""
-    query = f"{title} {artist}".strip()
-    if not query:
-        return []
-    try:
-        search_url = "https://music.163.com/api/search/get/web?" + urllib.parse.urlencode(
-            {"s": query, "type": 1, "offset": 0, "limit": 5}
-        )
-        request = urllib.request.Request(search_url, headers=_LYRICS_HEADERS)
-        with urllib.request.urlopen(request, timeout=8) as response:
-            data = json.loads(response.read().decode("utf-8", "replace"))
-        songs = ((data.get("result") or {}).get("songs")) or []
-        if not songs:
-            return []
-        wanted = title.strip().lower()
-        song = next((s for s in songs if (s.get("name") or "").strip().lower() == wanted), songs[0])
-        song_id = song.get("id")
-        if not song_id:
-            return []
-        lyric_url = (
-            f"https://music.163.com/api/song/lyric?id={song_id}&lv=-1&kv=-1&tv=-1"
-        )
-        request = urllib.request.Request(lyric_url, headers=_LYRICS_HEADERS)
-        with urllib.request.urlopen(request, timeout=8) as response:
-            payload = json.loads(response.read().decode("utf-8", "replace"))
-        raw = (payload.get("lrc") or {}).get("lyric") or ""
-        return _parse_lrc(raw)
-    except Exception as exc:
-        W.log(f"[lyrics] {exc!r}")
-        return []
-
-
 class ExtraHub:
     """音量 / 音乐 / 电量 / 日历的后台数据。"""
+
     def __init__(self, app):
         self.app = app
         self.volume = {"device": "", "master": None, "muted": False, "sessions": []}
@@ -1258,12 +1584,6 @@ class ExtraHub:
         self.media_proc = None
         self._media_lock = threading.Lock()
         self.media_file = os.path.join(W.APP_DIR, "assets", "media-state.json")
-        # 歌词：按「歌名|歌手」缓存，切歌时后台拉一次
-        self.lyrics = {}
-        self.lyric_key = ""
-        self.lyric_lines = []
-        self.lyric_loading = False
-        self._lyric_lock = threading.Lock()
 
     def start(self, on_change):
         self._notify = on_change
@@ -1384,64 +1704,11 @@ class ExtraHub:
             try:
                 before = self.media
                 self._refresh_media()
-                current = self.media or {}
-                if current.get("title") and on_change:
-                    self._ensure_lyrics(current.get("title"), current.get("artist"), on_change)
                 if self.media != before and on_change and not self._stop.is_set():
                     on_change()
             except Exception as exc:
                 W.log(f"[media] {exc!r}")
             self._stop.wait(1)
-
-    def _ensure_lyrics(self, title, artist, on_change) -> None:
-        """切歌就换歌词；同一首歌只请求一次，结果缓存在内存里。"""
-        key = f"{title}|{artist}"
-        with self._lyric_lock:
-            if key == self.lyric_key and (self.lyric_lines or self.lyric_loading):
-                return
-            cached = self.lyrics.get(key)
-            self.lyric_key = key
-            self.lyric_loading = cached is None
-            self.lyric_lines = cached or []
-        if cached is not None:
-            try:
-                on_change()
-            except Exception:
-                pass
-            return
-
-        def worker():
-            lines = _fetch_lyrics(title, artist)
-            with self._lyric_lock:
-                self.lyrics[key] = lines
-                if self.lyric_key == key:
-                    self.lyric_lines = lines
-                    self.lyric_loading = False
-            try:
-                on_change()
-            except Exception:
-                pass
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def lyric_pair(self, position) -> tuple:
-        """返回（当前行，下一行）；没有歌词就是两个空串。"""
-        lines = self.lyric_lines
-        if not lines:
-            return "", ""
-        try:
-            pos = float(position or 0)
-        except (TypeError, ValueError):
-            pos = 0.0
-        index = 0
-        for i, (sec, _) in enumerate(lines):
-            if sec <= pos:
-                index = i
-            else:
-                break
-        current = lines[index][1]
-        following = lines[index + 1][1] if index + 1 < len(lines) else ""
-        return current, following
 
     def _read_media_file(self, on_change):
         path = self.media_file
@@ -1536,13 +1803,23 @@ class ExtraHub:
         if info and info.playback_status is not None:
             status = getattr(info.playback_status, "name", str(info.playback_status))
             status = status.capitalize()
-        position = 0.0
-        duration = 0.0
+        position = None
+        duration = None
         try:
             timeline = session.get_timeline_properties()
-            if timeline is not None:
-                position = max(0.0, float(timeline.position.total_seconds()))
-                duration = max(0.0, float(timeline.end_time.total_seconds()))
+            if timeline:
+                def _seconds(value):
+                    if value is None:
+                        return None
+                    try:
+                        return float(value.total_seconds())
+                    except Exception:
+                        return None
+                position = _seconds(timeline.position)
+                start = _seconds(timeline.start_time)
+                end = _seconds(timeline.end_time)
+                if start is not None and end is not None and end > start:
+                    duration = end - start
         except Exception:
             pass
         return {
@@ -1551,8 +1828,7 @@ class ExtraHub:
             "artist": props.artist or "",
             "album": props.album_title or "",
             "status": status,
-            # 2 秒一档就够了：歌词按行跳，界面不用每秒重绘
-            "position": round(position / 2) * 2,
+            "position": position,
             "duration": duration,
         }
 
@@ -1610,13 +1886,12 @@ class CardApp:
         self.opacity = self.cfg.get("opacity_levels", [1.0])[0]
         cards_cfg = self.cfg.get("cards") or {}
         self.locked = bool(cards_cfg.get("locked", False))
+        self.auto_tidy = bool(cards_cfg.get("auto_tidy", True))
         self.hidden_keys = set(cards_cfg.get("hidden") or [])
-        self.zooms = {}
-        for key, value in (cards_cfg.get("zooms") or {}).items():
-            try:
-                self.zooms[key] = max(0.6, min(2.2, float(value)))
-            except (TypeError, ValueError):
-                pass
+        self.spans = dict(TILE_SPANS)
+        for key, value in (cards_cfg.get("spans") or {}).items():
+            if key in self.spans and isinstance(value, (list, tuple)) and len(value) == 2:
+                self.spans[key] = (max(1, int(value[0])), max(1, int(value[1])))
         # v3 新增四个卡片，默认先收起来，等用户在“添加组件”里点开。
         if int(cards_cfg.get("version", 2) or 2) < 3:
             self.hidden_keys.update({"volume", "music", "battery", "calendar"})
@@ -1628,12 +1903,16 @@ class CardApp:
         self.last_tip = 0.0
         self.last_raise = 0.0
         self.desktop_only = bool(self.cfg.get("desktop_only", True))
+        self.native_desktop = bool(self.cfg.get("native_desktop", False))
         self.desktop_active_state = None
         self.menu_open = False
         self.cards: list[CardWindow] = []
+        self.slots = {}
         self.extra = ExtraHub(self)
-        self.full_cache = {}
         self.drag_card = None
+        self.drag_origin_pos = (0, 0)
+        self.drag_origin_slot = (0, 0)
+        self.pending_slot = None
         self.pending_snap = None
         self.shadow = None
         self.guide_v = None
@@ -1645,20 +1924,28 @@ class CardApp:
 
         self._register_classes()
         self.host = CardHost(self)
+        self.progman = _user32.FindWindowW("Progman", None) if self.native_desktop else None
+        if self.native_desktop and not self.progman:
+            W.log("[cards] 找不到 Progman，回退到 layered 模式")
+            self.native_desktop = False
         positions = self._load_positions()
-        for key, rect, label in CARD_SPECS:
+        for key, _, label in CARD_SPECS:
             x, y = positions[key]
             self.cards.append(CardWindow(
-                self, key, rect, label, x, y, self.zooms.get(key, 1.0)
+                self, key, label, x, y, self.spans.get(key, TILE_SPANS[key])
             ))
         for card in self.cards:
             card.set_visible(card.key not in self.hidden_keys)
+        if not (cards_cfg.get("positions")):
+            if not self.apply_saved_slots():
+                self.auto_layout()
+        if int(cards_cfg.get("version", 2) or 2) < LAYOUT_VERSION:
+            self.save_layout()
+        # 真桌面层不需要阴影/参考线覆盖层；卡片已经贴在 Progman 上
         self._create_overlays()
         self.gallery = GalleryWindow(self)
         self.host.add_tray()
         self.host.update_tip()
-        # 从旧配置/旧版本恢复的位置可能叠在一起，启动时先摆开
-        self.ensure_no_overlap()
 
         self.hub.start(self.host.post_rerender)
         self.extra.start(self.host.post_rerender)
@@ -1686,6 +1973,11 @@ class CardApp:
 
     # -- 对齐/落点阴影 -------------------------------------------------------
     def _create_overlays(self) -> None:
+        if self.native_desktop:
+            self.shadow = None
+            self.guide_v = None
+            self.guide_h = None
+            return
         left, top, right, bottom = _work_area()
         self.shadow = LayeredOverlay(Image.new("RGBA", (2, 2), (0, 0, 0, 0)))
         self.shadow.hide()
@@ -1714,71 +2006,52 @@ class CardApp:
         )
         return img, margin
 
-    def _card_gap(self) -> int:
-        return max(4, int(round(CARD_GAP * self.scale)))
+    def grid_origin(self):
+        gap = max(2, int(round(CARD_GAP * self.scale)))
+        tile_w = max(1, int(round(TILE_W * self.scale)))
+        tile_h = max(1, int(round(TILE_H * self.scale)))
+        left, top, right, bottom = _work_area()
+        margin = max(10, int(round(20 * self.scale)))
+        group_w = TILE_COLS * tile_w + (TILE_COLS - 1) * gap
+        return (max(left, right - group_w - margin), top + margin,
+                tile_w, tile_h, gap)
 
-    def _overlaps_at(self, card: CardWindow, x: int, y: int) -> bool:
-        gap = self._card_gap()
+    def slot_px(self, col: int, row: int):
+        x0, y0, tile_w, tile_h, gap = self.grid_origin()
+        return x0 + col * (tile_w + gap), y0 + row * (tile_h + gap)
+
+    def slot_free(self, card: CardWindow, col: int, row: int) -> bool:
+        sw, sh = card.span
+        if col < 0 or row < 0 or col + sw > TILE_COLS:
+            return False
         for other in self.cards:
             if other is card or not other.visible:
                 continue
-            if (x < other.card_x + other.card_w + gap and
-                    x + card.card_w + gap > other.card_x and
-                    y < other.card_y + other.card_h + gap and
-                    y + card.card_h + gap > other.card_y):
-                return True
-        return False
+            oc, orow = other.col, other.row
+            ow, oh = other.span
+            if not (col + sw <= oc or oc + ow <= col or
+                    row + sh <= orow or orow + oh <= row):
+                return False
+        return True
 
-    def _find_free_spot(self, card: CardWindow, x: int, y: int) -> tuple:
-        """从给定位置向外按网格找最近的不重叠位置；找不到就退回原位。"""
-        left, top, right, bottom = _work_area()
-        max_x = max(left, right - card.card_w)
-        max_y = max(top, bottom - card.card_h)
-        x = max(left, min(int(x), max_x))
-        y = max(top, min(int(y), max_y))
-        if not self._overlaps_at(card, x, y):
-            return x, y
-        step = max(8, int(round(SNAP_GRID * self.scale)))
-        max_ring = max(8, int(max(right - left, bottom - top) / step) + 2)
-        for ring in range(1, max_ring + 1):
-            best = None
-            for dx in range(-ring, ring + 1):
-                for dy in range(-ring, ring + 1):
-                    if max(abs(dx), abs(dy)) != ring:
-                        continue
-                    nx = max(left, min(x + dx * step, max_x))
-                    ny = max(top, min(y + dy * step, max_y))
-                    if self._overlaps_at(card, nx, ny):
-                        continue
-                    dist = (nx - x) ** 2 + (ny - y) ** 2
-                    # 同样距离时优先往右下让，符合「从左上拖过来」的直觉
-                    rank = (dist, 0 if (dx >= 0 and dy >= 0) else 1)
-                    if best is None or rank < best[0]:
-                        best = (rank, nx, ny)
-            if best:
-                return best[1], best[2]
-        return card.card_x, card.card_y
-
-    def ensure_no_overlap(self, focus=None, save: bool = True) -> bool:
-        """把所有可见卡摆成互不重叠；focus 卡优先保留当前/目标位置。"""
-        order = list(self.cards)
-        if focus in order:
-            order.remove(focus)
-            order.insert(0, focus)
-        moved = False
-        for card in order:
-            if not card.visible:
-                continue
-            nx, ny = self._find_free_spot(card, card.card_x, card.card_y)
-            if (nx, ny) != (card.card_x, card.card_y):
-                card.set_card_pos(nx, ny)
-                moved = True
-        if moved and save:
-            self.save_layout()
-        return moved
+    def nearest_slot(self, card: CardWindow):
+        x0, y0, tile_w, tile_h, gap = self.grid_origin()
+        rect = W.RECT()
+        _user32.GetWindowRect(card.hwnd, ctypes.byref(rect))
+        x = rect.left + card.offset[0]
+        y = rect.top + card.offset[1]
+        sw, sh = card.span
+        col = int(round((x - x0) / max(1, tile_w + gap)))
+        row = int(round((y - y0) / max(1, tile_h + gap)))
+        col = max(0, min(TILE_COLS - sw, col))
+        row = max(0, min(TILE_ROWS - sh, row))
+        if self.slot_free(card, col, row):
+            return col, row
+        return card.col, card.row
 
     def begin_drag(self, card: CardWindow) -> None:
         self.drag_card = card
+        self.drag_origin_pos = (card.card_x, card.card_y)
         self._drag_feedback_last = 0.0
         self._guide_state = (None, None)
         self.update_drag_feedback(card)
@@ -1788,56 +2061,16 @@ class CardApp:
         _user32.GetWindowRect(card.hwnd, ctypes.byref(rect))
         x = rect.left + card.offset[0]
         y = rect.top + card.offset[1]
-        w, h = card.card_w, card.card_h
+        # 吸附步长随卡片状态变化：1×1 用 40px，1×2/2×1 用 20px
+        step = 40 if card.span == (1, 1) else 20
+        if _user32.GetAsyncKeyState(0x12) & 0x8000:
+            return x, y, None, None
         left, top, right, bottom = _work_area()
-        center_x = left + (right - left - w) // 2
-        center_y = top + (bottom - top - h) // 2
-
-        xs = [(left, left), (right - w, right), (center_x, left + (right - left) // 2)]
-        ys = [(top, top), (bottom - h, bottom), (center_y, top + (bottom - top) // 2)]
-        for other in self.cards:
-            if other is card or not other.visible:
-                continue
-            ox, oy = other.card_x, other.card_y
-            ow, oh = other.card_w, other.card_h
-            gap = max(4, int(round(CARD_GAP * self.scale)))
-            # 只在两张卡「横向/纵向离得近」时才做这一轴的边缘对齐，
-            # 否则隔半屏的卡也会把当前卡吸过去，手感很怪。
-            if abs((y + h / 2) - (oy + oh / 2)) <= (h + oh) / 2 + 100:
-                xs.extend([
-                    (ox, ox),
-                    (ox + ow, ox + ow),
-                    (ox + ow - w, ox + ow),
-                    (ox + (ow - w) // 2, ox + ow // 2),
-                    (ox + ow + gap, ox + ow + gap),
-                    (ox - w - gap, ox - gap),
-                ])
-            if abs((x + w / 2) - (ox + ow / 2)) <= (w + ow) / 2 + 100:
-                ys.extend([
-                    (oy, oy),
-                    (oy + oh, oy + oh),
-                    (oy + oh - h, oy + oh),
-                    (oy + (oh - h) // 2, oy + oh // 2),
-                    (oy + oh + gap, oy + oh + gap),
-                    (oy - h - gap, oy - gap),
-                ])
-
-        def pick(pos, origin, candidates):
-            best = None
-            for target, guide in candidates:
-                delta = target - pos
-                if abs(delta) <= SNAP_MAGNET and (
-                    best is None or abs(delta) < abs(best[0])
-                ):
-                    best = (delta, guide)
-            if best:
-                return pos + best[0], best[1]
-            snapped = origin + int(round((pos - origin) / SNAP_GRID)) * SNAP_GRID
-            return snapped, None
-
-        sx, gx = pick(x, left, xs)
-        sy, gy = pick(y, top, ys)
-        return sx, sy, gx, gy
+        sx = left + int(round((x - left) / step)) * step
+        sy = top + int(round((y - top) / step)) * step
+        sx = max(left, min(sx, max(left, right - card.card_w)))
+        sy = max(top, min(sy, max(top, bottom - card.card_h)))
+        return sx, sy, sx, sy
 
     def update_drag_feedback(self, card: CardWindow) -> None:
         if self.shadow is None:
@@ -1880,8 +2113,6 @@ class CardApp:
         if self.drag_card is not card:
             return
         sx, sy, _, _ = self.compute_snap(card)
-        # 松手后不允许叠到别的卡上：吸到最近的空位
-        sx, sy = self._find_free_spot(card, sx, sy)
         card.set_card_pos(sx, sy)
         self._hide_feedback()
         self.drag_card = None
@@ -1889,8 +2120,15 @@ class CardApp:
 
     def cancel_drag(self, card: CardWindow) -> None:
         if self.drag_card is card:
+            card.set_card_pos(*self.drag_origin_pos)
             self._hide_feedback()
             self.drag_card = None
+
+    def sync_slots(self) -> None:
+        self.slots = {
+            c.key: (c.col, c.row, c.span[0], c.span[1])
+            for c in self.cards if c.visible
+        }
 
     def _hide_feedback(self) -> None:
         self.pending_snap = None
@@ -1908,114 +2146,81 @@ class CardApp:
         state.update(self.sys.snapshot())
         return state
 
-    def _full_for(self, scale: float, fast: bool = False):
-        key = round(scale, 3)
-        cached = self.full_cache.get(key)
-        if cached is None:
-            cached = W.render(
-                self.state(), scale, self.opacity, self.hover,
-                self.clickthrough, False, None, fast
-            )
-            self.full_cache[key] = cached
-        return cached
-
     def refresh(self, fast: bool = False) -> None:
-        if not self.visible or any(c.drag_started or c.resizing for c in self.cards):
+        if not self.visible or any(c.drag_started for c in self.cards):
             return
-        self.full_cache = {}
         for card in self.cards:
             if not card.visible:
                 continue
-            if card.kind == "custom":
-                image, offset, buttons = self.render_custom(
-                    card.key, card.card_w, card.card_h, card.scale
-                )
-            else:
-                image, offset, buttons = self.crop_card(card.rect, card.scale)
+            image, offset, buttons = self.render_custom(
+                card.key, card.card_w, card.card_h, card.scale
+            )
             card.update_image(image, offset, buttons)
         self.host.update_tip()
-
-    def crop_card(self, rect, scale: float):
-        cx, cy, cw, ch = rect
-        full_image, full_buttons = self._full_for(scale)
-        pad = int(W.SHADOW * scale)
-        margin = max(2, int(round(CARD_MARGIN * scale)))
-        left = max(0, pad + int(round(cx * scale)) - margin)
-        top = max(0, pad + int(round(cy * scale)) - margin)
-        right = min(full_image.width,
-                    pad + int(round((cx + cw) * scale)) + margin)
-        bottom = min(full_image.height,
-                     pad + int(round((cy + ch) * scale)) + margin)
-        image = full_image.crop((left, top, right, bottom))
-        offset = (
-            pad + int(round(cx * scale)) - left,
-            pad + int(round(cy * scale)) - top,
-        )
-        buttons = {}
-        for name, (x0, y0, x1, y1) in full_buttons.items():
-            bx0 = pad + x0 * scale - left
-            by0 = pad + y0 * scale - top
-            bx1 = pad + x1 * scale - left
-            by1 = pad + y1 * scale - top
-            if bx1 >= 0 and by1 >= 0 and bx0 <= image.width and by0 <= image.height:
-                buttons[name] = (bx0, by0, bx1, by1)
-        return image, offset, buttons
 
     def render_custom(self, key: str, w: int, h: int, scale: float):
         fn = CUSTOM_RENDERERS.get(key)
         if fn is None:
             return Image.new("RGBA", (w, h), (0, 0, 0, 0)), (0, 0), {}
-        return fn(self, w, h, scale)
-
-    def set_card_zoom(self, card: CardWindow, zoom: float) -> None:
-        zoom = max(0.6, min(2.2, float(zoom)))
-        card.zoom = zoom
-        card.scale = self.scale * zoom
-        if card.kind == "custom":
-            cw, ch = CUSTOM_SPECS[card.key]
-            card.card_w = max(1, int(round(cw * card.scale)))
-            card.card_h = max(1, int(round(ch * card.scale)))
-            image, offset, buttons = self.render_custom(
-                card.key, card.card_w, card.card_h, card.scale
-            )
+        base_w = TILE_W * scale
+        base_h = TILE_H * scale
+        if h > base_h * 1.5:
+            font_factor = 1.12
+        elif w > base_w * 1.5:
+            font_factor = 1.16
         else:
-            card.card_w = max(1, int(round(card.rect[2] * card.scale)))
-            card.card_h = max(1, int(round(card.rect[3] * card.scale)))
-            image, offset, buttons = self.crop_card(card.rect, card.scale)
-        card.update_image(image, offset, buttons)
-        nx, ny = self._find_free_spot(card, card.card_x, card.card_y)
-        card.set_card_pos(nx, ny)
-
-    def preview_card_zoom(self, card: CardWindow, zoom: float) -> None:
-        """拖动缩放时先用位图拉伸预览，松手后再按新尺寸重绘。"""
-        if card.resize_snapshot is None:
-            return
-        zoom = max(0.6, min(2.2, float(zoom)))
-        ratio = zoom / max(0.01, card.resize_base)
-        bw, bh = card.resize_base_card
-        ox, oy = card.resize_base_offset
-        card.zoom = zoom
-        card.scale = self.scale * zoom
-        card.card_w = max(1, int(round(bw * ratio)))
-        card.card_h = max(1, int(round(bh * ratio)))
-        card.offset = (max(0, int(round(ox * ratio))),
-                       max(0, int(round(oy * ratio))))
-        sw, sh = card.resize_snapshot.size
-        card.image = card.resize_snapshot.resize(
-            (max(1, int(round(sw * ratio))), max(1, int(round(sh * ratio)))),
-            Image.BILINEAR
-        )
-        card.buttons = {}
-        self.ensure_zorder(card)
-        _user32.SetWindowPos(
-            card.hwnd, self.current_zorder(),
-            0, 0, card.image.width, card.image.height,
-            W.SWP_NOMOVE | W.SWP_NOACTIVATE
-        )
-        card.set_card_pos(card.card_x, card.card_y)
-        card.present()
+            font_factor = 1.0
+        old_theme = {name: getattr(W, name) for name in CARD_THEME}
+        old_font = W.font
+        try:
+            for name, value in CARD_THEME.items():
+                setattr(W, name, value)
+            W.font = lambda size: old_font(
+                max(7, int(round(size * font_factor)))
+            )
+            return fn(self, w, h, scale)
+        finally:
+            for name, value in old_theme.items():
+                setattr(W, name, value)
+            W.font = old_font
 
     # -- 位置与布局 ---------------------------------------------------------
+    def screen_to_parent(self, x: int, y: int):
+        pt = W.POINT(int(x), int(y))
+        _user32.ScreenToClient(self.progman, ctypes.byref(pt))
+        return pt.x, pt.y
+
+    def move_card_window(self, card: CardWindow, x: int, y: int) -> None:
+        if card.native:
+            px, py = self.screen_to_parent(x, y)
+            _user32.SetWindowPos(
+                card.hwnd, 0, px, py, 0, 0,
+                W.SWP_NOSIZE | W.SWP_NOACTIVATE
+            )
+        else:
+            _user32.SetWindowPos(
+                card.hwnd, 0, x, y, 0, 0,
+                W.SWP_NOSIZE | W.SWP_NOZORDER | W.SWP_NOACTIVATE
+            )
+
+    def tile_pixels(self, span):
+        sw, sh = span
+        tw = max(1, int(round(TILE_W * self.scale)))
+        th = max(1, int(round(TILE_H * self.scale)))
+        gap = max(2, int(round(CARD_GAP * self.scale)))
+        return (sw * tw + (sw - 1) * gap, sh * th + (sh - 1) * gap)
+
+    def can_span(self, key: str) -> bool:
+        return True
+
+    def next_span(self, span):
+        options = ((1, 1), (1, 2), (2, 1))
+        try:
+            idx = options.index(tuple(span))
+        except ValueError:
+            return (1, 1)
+        return options[(idx + 1) % len(options)]
+
     def _default_positions(self) -> dict:
         left, top, right, _ = _work_area()
         panel = self.cfg.get("position")
@@ -2054,6 +2259,103 @@ class CardApp:
                 result[key] = defaults[key]
         return result
 
+    def apply_saved_slots(self) -> bool:
+        saved = (self.cfg.get("cards") or {}).get("slots") or {}
+        if not saved:
+            return False
+        occupied = set()
+        for card in self.cards:
+            if not card.visible:
+                continue
+            value = saved.get(card.key)
+            if not isinstance(value, (list, tuple)) or len(value) < 2:
+                return False
+            col, row = int(value[0]), int(value[1])
+            sw, sh = card.span
+            if col < 0 or row < 0 or col + sw > TILE_COLS:
+                return False
+            cells = {(col + dx, row + dy)
+                     for dx in range(sw) for dy in range(sh)}
+            if cells & occupied:
+                return False
+            occupied |= cells
+            card.col, card.row = col, row
+            card.set_card_pos(*self.slot_px(col, row))
+        self.sync_slots()
+        return True
+
+    def auto_layout(self) -> None:
+        """Vectra 式网格：5 列固定格子，按 span 首次适配，统一 12 DIP 间距。"""
+        visible = {c.key: c for c in self.cards if c.visible}
+        if not visible:
+            self.slots = {}
+            return
+        gap = max(2, int(round(CARD_GAP * self.scale)))
+        tile_w = max(1, int(round(TILE_W * self.scale)))
+        tile_h = max(1, int(round(TILE_H * self.scale)))
+        left, top, right, bottom = _work_area()
+        margin = max(10, int(round(20 * self.scale)))
+        group_w = TILE_COLS * tile_w + (TILE_COLS - 1) * gap
+        x0 = max(left, right - group_w - margin)
+        y0 = top + margin
+
+        occupied = set()
+        placements = {}
+        max_row = 0
+        for key in CARD_ORDER:
+            card = visible.get(key)
+            if card is None:
+                continue
+            sw, sh = card.span
+            sw = min(sw, TILE_COLS)
+            placed = None
+            for row in range(TILE_ROWS + 4):
+                for col in range(TILE_COLS - sw + 1):
+                    cells = [(col + dx, row + dy)
+                             for dx in range(sw) for dy in range(sh)]
+                    if all(cell not in occupied for cell in cells):
+                        placed = (col, row)
+                        for cell in cells:
+                            occupied.add(cell)
+                        break
+                if placed:
+                    break
+            if placed is None:
+                continue
+            col, row = placed
+            card.col, card.row = col, row
+            placements[key] = (col, row)
+            max_row = max(max_row, row + sh - 1)
+            card.set_card_pos(
+                x0 + col * (tile_w + gap),
+                y0 + row * (tile_h + gap)
+            )
+        self.slots = {
+            key: (col, row, visible[key].span[0], visible[key].span[1])
+            for key, (col, row) in placements.items()
+        }
+
+    def toggle_span(self, card: CardWindow) -> None:
+        if not self.can_span(card.key) or self.locked:
+            return
+        new_span = self.next_span(card.span)
+        card.span = new_span
+        self.spans[card.key] = new_span
+        card.card_w, card.card_h = self.tile_pixels(new_span)
+        image, offset, buttons = self.render_custom(
+            card.key, card.card_w, card.card_h, self.scale
+        )
+        card.update_image(image, offset, buttons)
+        card.set_card_pos(card.card_x, card.card_y)
+        self.save_layout()
+
+    def tidy_layout(self, save: bool = True) -> None:
+        if not self.auto_tidy:
+            return
+        self.auto_layout()
+        if save:
+            self.save_layout()
+
     def save_layout(self) -> None:
         try:
             data = {}
@@ -2061,12 +2363,13 @@ class CardApp:
                 with open(W.CONFIG_PATH, "r", encoding="utf-8") as f:
                     data = json.load(f)
             data["cards"] = {
-                "version": 3,
+                "version": LAYOUT_VERSION,
                 "grid": SNAP_GRID,
                 "locked": self.locked,
                 "hidden": [c.key for c in self.cards if not c.visible],
-                "zooms": {c.key: round(c.zoom, 3) for c in self.cards},
+                "spans": {c.key: list(c.span) for c in self.cards},
                 "positions": {c.key: [c.card_x, c.card_y] for c in self.cards},
+                "slots": {key: list(v) for key, v in self.slots.items()},
             }
             with open(W.CONFIG_PATH, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
@@ -2077,12 +2380,8 @@ class CardApp:
         self.locked = False
         self.hidden_keys.clear()
         self.visible = True
-        positions = self._default_positions()
-        for card in self.cards:
-            x, y = positions[card.key]
-            card.set_card_pos(x, y)
         self.apply_visibility()
-        self.ensure_no_overlap(save=False)
+        self.auto_layout()
         self.save_layout()
         self.refresh()
         self.desktop_active_state = None
@@ -2172,7 +2471,6 @@ class CardApp:
         else:
             self.hidden_keys.add(key)
         self.apply_visibility()
-        self.ensure_no_overlap(save=False)
         self.save_layout()
         self.refresh()
         self.desktop_active_state = None
@@ -2199,7 +2497,6 @@ class CardApp:
         self.visible = not self.visible
         self.apply_visibility()
         if self.visible:
-            self.ensure_no_overlap()
             self.refresh()
         self.desktop_active_state = None
         self.sync_desktop_layer()
@@ -2227,10 +2524,6 @@ class CardApp:
         if getattr(self, "gallery", None):
             self.gallery.render()
             self.gallery.present()
-
-    def reset_card_zoom(self, card: CardWindow) -> None:
-        self.set_card_zoom(card, 1.0)
-        self.save_layout()
 
     # -- 生命周期 -----------------------------------------------------------
     def tick(self) -> None:
@@ -2269,6 +2562,22 @@ class CardApp:
     def desktop_is_active(self) -> bool:
         if not self.desktop_only:
             return True
+        left, top, right, bottom = _work_area()
+        # 用桌面上的采样点判断“当前虚拟桌面是否真的露出来”。
+        # 只看 GetForegroundWindow 会被 Win+D / 虚拟桌面/全屏窗口的陈旧句柄骗到。
+        for fx in (0.5, 0.32, 0.68):
+            pt = W.POINT(
+                int(left + (right - left) * fx),
+                int(top + (bottom - top) * 0.55)
+            )
+            hit = _user32.WindowFromPoint(pt)
+            if not hit:
+                continue
+            root = _user32.GetAncestor(hit, 2)  # GA_ROOT
+            buf = ctypes.create_unicode_buffer(128)
+            _user32.GetClassNameW(root or hit, buf, 128)
+            if buf.value in DESKTOP_CLASSES or buf.value == CARD_CLASS:
+                return True
         fg = _user32.GetForegroundWindow()
         if not fg:
             return False
@@ -2287,10 +2596,11 @@ class CardApp:
         return buf.value in DESKTOP_CLASSES
 
     def sync_desktop_layer(self) -> None:
-        """桌面在前台时卡片置顶；普通窗口在前台时卡片退到最底层，不盖窗口。"""
+        if self.native_desktop:
+            return
         if not self.visible:
             return
-        if self.drag_card or self.menu_open or any(c.resizing for c in self.cards):
+        if self.drag_card or self.menu_open:
             return
         active = self.desktop_is_active()
         if active == self.desktop_active_state:

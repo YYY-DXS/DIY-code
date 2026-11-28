@@ -23,7 +23,7 @@
 
 ## 快速开始
 
-1. 到 [Releases](https://github.com/YYY-DXS/DIY-code/releases) 下载需要的 zip（每个软件一个包）
+1. 到 [最新发行版](https://github.com/YYY-DXS/DIY-code/releases/latest) 下载需要的 zip（每个软件一个包）
 2. 解压到任意目录，**不要**放在 `C:\Program Files`（需要写配置和日志）
 3. 双击 `启动.cmd`，或直接运行 exe
 4. 首次运行会被 SmartScreen 拦一次，处理方式见 [首次运行提示](#首次运行提示)
@@ -41,7 +41,7 @@ Get-FileHash .\tech-pulse.zip -Algorithm SHA256   # 与 Release 里的 SHA256SUM
 | 工具 | 一句话 |
 | --- | --- |
 | **科技脉冲** | 每日科技新闻 + DIY 项目聚合，英文自动译中文，本地 Web UI |
-| **桌面小组件** | 天气、DeepSeek 余额、CPU/内存/磁盘，三张小卡片常驻桌面 |
+| **桌面小组件** | 七张独立卡片：天气、DeepSeek 余额、资源、音量、音乐、蓝牙电量、日历 |
 | **电脑管家** | 系统体检、环境修复、深度垃圾与隐私清理、文件整理 |
 | **Codex 环境搬运** | 把 Codex 工作环境盘点、打包、还原、加密，换机不丢配置 |
 | **DSH 插件面板** | 可视化安装 / 卸载 DSH 插件，装前检查版本兼容性 |
