@@ -448,7 +448,7 @@ try {
   $menu = New-Object System.Windows.Forms.ContextMenuStrip
   $script:statusItem = New-Object System.Windows.Forms.ToolStripMenuItem '状态：空闲'
   $script:statusItem.Enabled = $false
-  $showItem = New-Object System.Windows.Forms.ToolStripMenuItem '显示 / 隐藏'
+  $showItem = New-Object System.Windows.Forms.ToolStripMenuItem '显示 / 隐藏（仅此处会隐藏）'
   $muteItem = New-Object System.Windows.Forms.ToolStripMenuItem '静音'
   $muteItem.CheckOnClick = $true
   $muteItem.Checked = $script:muted
@@ -493,7 +493,11 @@ try {
   $script:notify.Add_MouseClick({
     param($sender, $eventArgs)
     if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-      if ($window.Visibility -eq 'Visible') { $window.Hide() } else { $window.Show() }
+      # Clicking the tray icon must never hide her: only bring her back and raise.
+      Log 'tray click: keep visible'
+      if ($window.Visibility -ne 'Visible') { $window.Show() }
+      $window.Topmost = $false
+      $window.Topmost = $true
     }
   })
   $script:notify.Visible = $true
