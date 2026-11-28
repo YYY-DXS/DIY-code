@@ -54,6 +54,12 @@ jobs:
 
           Write-Host "源码检查通过。"
 
+      - name: Build aep2ecproj.exe
+        shell: pwsh
+        run: |
+          python -m pip install --quiet py-aep pyinstaller
+          ./tools/aep2ecproj/build-exe.ps1 -OutDir dist
+
       - name: Package apps
         shell: pwsh
         run: |

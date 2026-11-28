@@ -1,4 +1,16 @@
-# DIY 软件合集 v2.2.4
+# DIY 软件合集 v2.2.5
+
+本次发布新增 AEP → EffectCraft 转写器，并把它做成 Windows 单文件 exe 附在 Release 附件里。
+
+## v2.2.5 更新
+
+- **新工具：aep2ecproj（AEP → EffectCraft 转写器）**。把 After Effects 工程转写成 EffectCraft 的 `.ecproj`，
+  保留合成嵌套、3D、父子、轨道遮罩、关键帧/缓动、效果参数、蒙版、矢量形状和表达式。
+  两段式转写（scene.json → build.jsx → ecproj），中间产物可读可改；`tools/aep2ecproj/` 是源码，
+  Release 附件里的 `aep2ecproj.exe` 是免安装单文件版（需要本机已安装 EffectCraft）。
+- 发布流程增加 `aep2ecproj.exe` 的自动构建与 SHA256。
+
+## v2.2.4 发布说明
 
 本次发行把仓库里所有可独立分发的软件打成 15 个 zip：8 个 Windows 桌面工具、4 个 DSH
 宿主插件、1 个生成器、1 个工具集、1 个更新器。每个包解压即用（个别需要 Node / Python / DSH
@@ -150,3 +162,4 @@
 
 这批代码最初是从 Codex 会话记录里的补丁重放重建的，个别功能可能与最初版本有细微差别。
 v2.0.4 已修复更新器分发与版本基准问题；v2.0.3 增强了清理/隐私功能与快捷方式图标。
+

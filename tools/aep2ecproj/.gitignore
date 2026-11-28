@@ -1,0 +1,16 @@
+﻿# PyInstaller 产物
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+
+# 运行时缓存（首次运行会从 EffectCraft 重新生成）
+data/
+
+# 本地产物
+*.ecproj
+*.scene.json
+*.build.jsx
+*_preview/
+*.report.md
