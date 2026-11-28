@@ -1,0 +1,164 @@
+{
+  "checks": [
+    {
+      "name": "fixed mode default",
+      "ok": true
+    },
+    {
+      "name": "fixed mode grip visible",
+      "ok": true
+    },
+    {
+      "name": "fixed mode handles inert",
+      "ok": true
+    },
+    {
+      "name": "mode switch in panel",
+      "ok": true
+    },
+    {
+      "name": "panel includes mode control",
+      "ok": true,
+      "detail": {
+        "x": 778,
+        "y": 194,
+        "w": 340,
+        "h": 552.921875,
+        "cx": 948,
+        "cy": 470.4609375
+      }
+    },
+    {
+      "name": "fixed mode guides appear",
+      "ok": true,
+      "detail": {
+        "fixedGuides": 2
+      }
+    },
+    {
+      "name": "free mode active",
+      "ok": true
+    },
+    {
+      "name": "free mode card attr",
+      "ok": true
+    },
+    {
+      "name": "free mode grip hidden",
+      "ok": true
+    },
+    {
+      "name": "free mode 8 handles",
+      "ok": true
+    },
+    {
+      "name": "free mode handles are visual",
+      "ok": true
+    },
+    {
+      "name": "free size preserved",
+      "ok": true,
+      "detail": {
+        "x": 992,
+        "y": 11,
+        "w": 300,
+        "h": 180,
+        "span": [
+          1,
+          2
+        ],
+        "visible": true
+      }
+    },
+    {
+      "name": "free DOM size",
+      "ok": true,
+      "detail": {
+        "x": 992,
+        "y": 11,
+        "w": 300,
+        "h": 180,
+        "cx": 1142,
+        "cy": 101
+      }
+    },
+    {
+      "name": "alignment guides appear while dragging",
+      "ok": true,
+      "detail": {
+        "guideCount": 2
+      }
+    },
+    {
+      "name": "free resize changed size",
+      "ok": true,
+      "detail": {
+        "before": {
+          "x": 1592,
+          "y": 128,
+          "w": 143,
+          "h": 110,
+          "cx": 1663.5,
+          "cy": 183
+        },
+        "after": {
+          "x": 1592,
+          "y": 128,
+          "w": 193,
+          "h": 140,
+          "cx": 1688.5,
+          "cy": 198
+        }
+      }
+    },
+    {
+      "name": "back to fixed mode",
+      "ok": true,
+      "detail": "fixed"
+    },
+    {
+      "name": "fixed size restored",
+      "ok": true,
+      "detail": {
+        "x": 992,
+        "y": 11,
+        "w": 143,
+        "h": 227,
+        "span": [
+          1,
+          2
+        ],
+        "visible": true
+      }
+    },
+    {
+      "name": "both layouts kept",
+      "ok": true,
+      "detail": {
+        "hasFixed": true,
+        "hasFree": true
+      }
+    },
+    {
+      "name": "reset aligned columns",
+      "ok": true,
+      "detail": {
+        "xs": [
+          992,
+          1142,
+          1292,
+          1442,
+          1592
+        ]
+      }
+    },
+    {
+      "name": "no page JS errors",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "errors": [],
+  "passed": 20,
+  "failed": 0
+}

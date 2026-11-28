@@ -1,0 +1,788 @@
+{
+  "startedAt": "2026-11-22 12:25:47",
+  "exe": "C:\\Users\\Public\\LumenDesktopHost\\LumenDesktopHost.exe",
+  "checks": [
+    {
+      "name": "a_host_started",
+      "ok": true
+    },
+    {
+      "name": "a_host_created_log",
+      "ok": true
+    },
+    {
+      "name": "a_host_hwnd_found",
+      "ok": true,
+      "hwnd": "0x91658"
+    },
+    {
+      "name": "a_parent_is_progman",
+      "ok": true,
+      "parent": "0x10140",
+      "progman": "0x10140"
+    },
+    {
+      "name": "a_style_ws_child",
+      "ok": true,
+      "style": "0x56000000"
+    },
+    {
+      "name": "a_exstyle_noactivate",
+      "ok": true,
+      "exstyle": "0x08000080"
+    },
+    {
+      "name": "a_exstyle_toolwindow",
+      "ok": true,
+      "exstyle": "0x08000080"
+    },
+    {
+      "name": "a_not_in_enum_windows",
+      "ok": true
+    },
+    {
+      "name": "a_top_of_progman_children",
+      "ok": true,
+      "topChild": "0x91658"
+    },
+    {
+      "name": "a_rect_is_work_area",
+      "ok": true,
+      "rect": [
+        0,
+        0,
+        1920,
+        1032
+      ],
+      "expected": [
+        0,
+        0,
+        1920,
+        1032
+      ]
+    },
+    {
+      "name": "a_client_is_work_area_size",
+      "ok": true,
+      "client": [
+        0,
+        0,
+        1920,
+        1032
+      ]
+    },
+    {
+      "name": "a_initial_region_empty",
+      "ok": true,
+      "regionType": 1
+    },
+    {
+      "name": "a_empty_region_evidence",
+      "ok": true,
+      "layoutBox": [
+        516,
+        762,
+        1404,
+        952
+      ],
+      "darkFracOnEmpty": 0.40583
+    },
+    {
+      "name": "a_controller_ready",
+      "ok": true
+    },
+    {
+      "name": "a_region_still_empty_after_controller",
+      "ok": true,
+      "regionType": 1
+    },
+    {
+      "name": "a_navigation_success",
+      "ok": true
+    },
+    {
+      "name": "a_default_or_url_logged",
+      "ok": true,
+      "navLine": "2026-11-22 12:26:02.383 INFO: navigate attempt=1/4 url=http://127.0.0.1:8766/"
+    },
+    {
+      "name": "a_region_empty_at_navigation_complete",
+      "ok": true,
+      "regionType": 1,
+      "note": "page delays its first region report, host must still be click-through"
+    },
+    {
+      "name": "a_cards_region_logged",
+      "ok": true
+    },
+    {
+      "name": "a_cards_rect_count_3",
+      "ok": true
+    },
+    {
+      "name": "a_cards_rects_match_page_layout",
+      "ok": true,
+      "parsed": [
+        [
+          516,
+          762,
+          280,
+          190,
+          16
+        ],
+        [
+          820,
+          762,
+          280,
+          190,
+          16
+        ],
+        [
+          1124,
+          762,
+          280,
+          190,
+          16
+        ]
+      ],
+      "expected": [
+        [
+          516,
+          762,
+          280,
+          190,
+          16
+        ],
+        [
+          820,
+          762,
+          280,
+          190,
+          16
+        ],
+        [
+          1124,
+          762,
+          280,
+          190,
+          16
+        ]
+      ]
+    },
+    {
+      "name": "a_cards_region_complex",
+      "ok": true,
+      "regionType": 3,
+      "expected": "COMPLEXREGION(3)"
+    },
+    {
+      "name": "a_cards_screenshot_unobstructed",
+      "ok": true
+    },
+    {
+      "name": "a_cards_visible_red_accents",
+      "ok": true,
+      "accentRedFrac": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "a_cards_static_while_wallpaper_animates",
+      "ok": true,
+      "staticDiff": [
+        0.00021,
+        0.00021,
+        0.00021
+      ],
+      "wallpaperDiff": 0.13852
+    },
+    {
+      "name": "a_click_through_gaps_corners_outside",
+      "ok": true,
+      "points": [
+        {
+          "pt": [
+            808,
+            857
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1112,
+            857
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            456,
+            857
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            816,
+            692
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1494,
+            857
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            517,
+            763
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            794,
+            763
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            517,
+            950
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            794,
+            950
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            821,
+            763
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1098,
+            763
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            821,
+            950
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1098,
+            950
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1125,
+            763
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1402,
+            763
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1125,
+            950
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        },
+        {
+          "pt": [
+            1402,
+            950
+          ],
+          "blocked": false,
+          "window": "SysListView32"
+        }
+      ]
+    },
+    {
+      "name": "a_inside_cards_hit_host",
+      "ok": true,
+      "points": [
+        {
+          "pt": [
+            656,
+            857
+          ],
+          "hitHost": true
+        },
+        {
+          "pt": [
+            960,
+            857
+          ],
+          "hitHost": true
+        },
+        {
+          "pt": [
+            1264,
+            857
+          ],
+          "hitHost": true
+        }
+      ]
+    },
+    {
+      "name": "a_real_click_inside_reaches_webview",
+      "ok": true,
+      "clicked": [
+        656,
+        857
+      ],
+      "line": "2026-11-22 12:26:14.129 INFO: web message {\"type\":\"input-probe\",\"kind\":\"pointerdown\",\"x\":656,\"y\":857}"
+    },
+    {
+      "name": "a_real_click_gap_passes_to_desktop",
+      "ok": true,
+      "clicked": [
+        808,
+        857
+      ],
+      "unexpectedProbes": []
+    },
+    {
+      "name": "a_cover_screenshot_unobstructed",
+      "ok": true
+    },
+    {
+      "name": "a_normal_window_covers_cards",
+      "ok": true,
+      "magentaFrac": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "coverHwnd": "0x1B06F8",
+      "hit": "0x1B06F8"
+    },
+    {
+      "name": "a_win_d_screenshot_unobstructed",
+      "ok": true
+    },
+    {
+      "name": "a_win_d_reveals_cards",
+      "ok": true,
+      "accentRedFrac": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "a_win_d_shows_desktop_layer_above_normal_window",
+      "ok": true,
+      "coverVisible": true,
+      "coverIconic": true
+    },
+    {
+      "name": "a_desktop_layer_survives_win_d",
+      "ok": true,
+      "regionType": 3
+    },
+    {
+      "name": "a_restored_screenshot_unobstructed",
+      "ok": true
+    },
+    {
+      "name": "a_cards_restored_after_cover_closed",
+      "ok": true,
+      "accentRedFrac": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "coverBackAfterWinD": true
+    },
+    {
+      "name": "a_wm_close_shutdown_logged",
+      "ok": true
+    },
+    {
+      "name": "a_exit_code_zero",
+      "ok": true,
+      "exitCode": 0
+    },
+    {
+      "name": "a_no_host_window_left",
+      "ok": true
+    },
+    {
+      "name": "a_no_host_process_left",
+      "ok": true
+    },
+    {
+      "name": "b_host_started",
+      "ok": true
+    },
+    {
+      "name": "b_navigation_success",
+      "ok": true
+    },
+    {
+      "name": "b_cards_region_logged",
+      "ok": true
+    },
+    {
+      "name": "b_host_hwnd_found",
+      "ok": true,
+      "hwnd": "0x291798"
+    },
+    {
+      "name": "b_cards_region_complex",
+      "ok": true,
+      "regionType": 3
+    },
+    {
+      "name": "b_full_region_logged",
+      "ok": true
+    },
+    {
+      "name": "b_full_region_removed",
+      "ok": true,
+      "regionType": 0,
+      "expected": "ERROR(0)=no window region"
+    },
+    {
+      "name": "b_full_screenshot_unobstructed",
+      "ok": true
+    },
+    {
+      "name": "b_full_mode_covers_work_area",
+      "ok": true,
+      "bodyColorFrac": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gapBodyFrac": 1.0
+    },
+    {
+      "name": "b_taskbar_outside_work_area",
+      "ok": true,
+      "taskbarMatches": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "b_full_mode_replaces_desktop",
+      "ok": true,
+      "changedFracInWorkArea": 0.81425
+    },
+    {
+      "name": "b_second_cards_region_logged",
+      "ok": true
+    },
+    {
+      "name": "b_cards_after_full_screenshot_unobstructed",
+      "ok": true
+    },
+    {
+      "name": "b_region_returns_to_cards",
+      "ok": true,
+      "regionType": 3,
+      "accentRedFrac": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "b_wm_close_shutdown_logged",
+      "ok": true
+    },
+    {
+      "name": "b_exit_code_zero",
+      "ok": true,
+      "exitCode": 0
+    },
+    {
+      "name": "c_nav_failure_completed_logged",
+      "ok": true
+    },
+    {
+      "name": "c_nav_failure_logged_fatal",
+      "ok": true
+    },
+    {
+      "name": "c_exit_code_2",
+      "ok": true,
+      "exitCode": 2
+    },
+    {
+      "name": "c_no_window_left",
+      "ok": true
+    },
+    {
+      "name": "c_no_process_left",
+      "ok": true
+    },
+    {
+      "name": "cleanup_no_host_process",
+      "ok": true
+    },
+    {
+      "name": "cleanup_our_webview2_gone",
+      "ok": true,
+      "remaining": [],
+      "trackedCount": 9
+    },
+    {
+      "name": "cleanup_test_server_stopped",
+      "ok": true
+    },
+    {
+      "name": "cleanup_user_windows_restored",
+      "ok": true,
+      "restored": 1,
+      "minimizedInitially": 1
+    }
+  ],
+  "screenshots": {
+    "lumenhost-baseline.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-baseline.png",
+    "lumenhost-empty-region.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-empty-region.png",
+    "lumenhost-empty-region-loaded.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-empty-region-loaded.png",
+    "lumenhost-cards.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-cards.png",
+    "lumenhost-cards-b.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-cards-b.png",
+    "lumenhost-covered.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-covered.png",
+    "lumenhost-wind.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-wind.png",
+    "lumenhost-cards-restored.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-cards-restored.png",
+    "lumenhost-full-region.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-full-region.png",
+    "lumenhost-cards-after-full.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-cards-after-full.png",
+    "lumenhost-final-desktop.png": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-final-desktop.png"
+  },
+  "runs": {
+    "minimizedWindows": 1,
+    "cards": {
+      "url": "http://127.0.0.1:8766/",
+      "args": [
+        "--url",
+        "http://127.0.0.1:8766/"
+      ],
+      "port": 8766,
+      "hostHwnd": "0x91658",
+      "pid": 21568,
+      "initialRegionType": 1,
+      "cardsRegion": {
+        "source": "page",
+        "count": 3,
+        "rejected": 0,
+        "scale": 1.0,
+        "rects": [
+          [
+            516,
+            762,
+            280,
+            190,
+            16
+          ],
+          [
+            820,
+            762,
+            280,
+            190,
+            16
+          ],
+          [
+            1124,
+            762,
+            280,
+            190,
+            16
+          ]
+        ],
+        "bbox": [
+          516,
+          762,
+          888,
+          190
+        ]
+      },
+      "cardsRegionType": 3,
+      "exitCode": 0,
+      "webview2AfterHostExit": {
+        "naturalExitWithin8s": false,
+        "seenPids": [
+          29848,
+          35460
+        ],
+        "lingering": [
+          29848,
+          35460
+        ],
+        "terminatedByVerifier": [
+          29848,
+          35460
+        ]
+      }
+    },
+    "full": {
+      "url": "http://127.0.0.1:8766/index-test.html?demo=cycle&delay=2000",
+      "args": [
+        "--url",
+        "http://127.0.0.1:8766/index-test.html?demo=cycle&delay=2000",
+        "--user-data-dir",
+        "C:\\Users\\Public\\LumenDesktopHost\\userdata-regiontest"
+      ],
+      "userDataDir": "C:\\Users\\Public\\LumenDesktopHost\\userdata-regiontest",
+      "hostHwnd": "0x291798",
+      "exitCode": 0,
+      "webview2AfterHostExit": {
+        "naturalExitWithin8s": false,
+        "seenPids": [
+          32088,
+          32424,
+          33668
+        ],
+        "lingering": [
+          32088,
+          32424,
+          33668
+        ],
+        "terminatedByVerifier": [
+          32088,
+          32424,
+          33668
+        ]
+      }
+    },
+    "navFail": {
+      "args": [
+        "--url",
+        "http://127.0.0.1:9/",
+        "--retry",
+        "0"
+      ],
+      "exitCode": 2,
+      "logTail": [
+        "2026-11-22 12:27:34.454 INFO: controller closed",
+        "2026-11-22 12:27:35.311 WARN: reaper: TerminateProcess pid=9032 name=msedgewebview2.exe err=5",
+        "2026-11-22 12:27:35.312 WARN: reaper: TerminateProcess pid=1264 name=msedgewebview2.exe err=5",
+        "2026-11-22 12:27:35.313 INFO: reaper: terminated=4 descendants=7",
+        "2026-11-22 12:27:35.471 WARN: reaper: TerminateProcess pid=23900 name=msedgewebview2.exe err=5",
+        "2026-11-22 12:27:35.472 WARN: reaper: OpenProcess pid=34516 name=msedgewebview2.exe err=87",
+        "2026-11-22 12:27:35.474 WARN: reaper: TerminateProcess pid=34700 name=msedgewebview2.exe err=5",
+        "2026-11-22 12:27:35.475 WARN: reaper: TerminateProcess pid=9032 name=msedgewebview2.exe err=5",
+        "2026-11-22 12:27:35.476 WARN: reaper: TerminateProcess pid=22628 name=msedgewebview2.exe err=5",
+        "2026-11-22 12:27:35.478 WARN: reaper: TerminateProcess pid=1264 name=msedgewebview2.exe err=5",
+        "2026-11-22 12:27:35.479 INFO: reaper: terminated=0 descendants=7",
+        "2026-11-22 12:27:35.480 INFO: reaped 4 WebView2 helper process(es) in 2 pass(es) during shutdown",
+        "2026-11-22 12:27:35.483 INFO: WM_DESTROY on host window",
+        "2026-11-22 12:27:35.511 INFO: ===== LumenDesktopHost exit code=2 ====="
+      ],
+      "webview2AfterHostExit": {
+        "naturalExitWithin8s": false,
+        "seenPids": [
+          1264,
+          9032,
+          23900,
+          34700
+        ],
+        "lingering": [
+          1264,
+          23900
+        ],
+        "terminatedByVerifier": [
+          1264,
+          23900
+        ]
+      }
+    }
+  },
+  "cleanup": {
+    "waitedForWebview2ExitSeconds": 120,
+    "webview2Tracked": [
+      1264,
+      9032,
+      23900,
+      29848,
+      32088,
+      32424,
+      33668,
+      34700,
+      35460
+    ],
+    "serverStopped": true,
+    "hostPids": [
+      19940,
+      21568,
+      27812
+    ],
+    "webview2TrackedTerminated": [],
+    "webview2DescendantsAtCleanup": [],
+    "userWindowsRestored": 1,
+    "finalScreenshot": "C:\\Users\\yyy18\\Desktop\\harness\\.tmp\\lumenhost-final-desktop.png"
+  },
+  "environment": {
+    "workArea": [
+      0,
+      0,
+      1920,
+      1032
+    ],
+    "screen": [
+      1920,
+      1080
+    ],
+    "progman": "0x10140",
+    "python": "3.12.14",
+    "exeMtime": "2026-11-22 12:08:30",
+    "testServerPort": 8766,
+    "webview2Runtime": "157.0.4341.60"
+  },
+  "server": {
+    "pid": 32476,
+    "port": 8766
+  },
+  "ok": true,
+  "finishedAt": "2026-11-22 12:29:07"
+}
