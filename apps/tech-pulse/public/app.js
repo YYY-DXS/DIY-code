@@ -136,14 +136,30 @@ function formatDate(value) {
   }).format(date);
 }
 
+let trPending = 0;
+
 function syncTranslateButton() {
   const button = $("#translate-button");
   if (!button) return;
   button.classList.toggle("is-active", state.translateOn);
   button.setAttribute("aria-pressed", state.translateOn ? "true" : "false");
   button.title = "英文内容显示中英双语（标题 / 摘要 / 正文 / 作者 / 来源）";
+  updateTranslateLabel();
+}
+
+function updateTranslateLabel() {
   const label = $("#translate-button-label");
-  if (label) label.textContent = state.translateOn ? "双语：开" : "双语：关";
+  if (!label) return;
+  label.textContent = state.translateOn
+    ? trPending > 0
+      ? "双语：开 · 译中…"
+      : "双语：开"
+    : "双语：关";
+}
+
+function updateTranslatePending(delta) {
+  trPending = Math.max(0, trPending + delta);
+  updateTranslateLabel();
 }
 
 function applyBilingualClass() {
@@ -170,60 +186,111 @@ function trHolder(node) {
   return holder;
 }
 
-const TR_BATCH = 20;
+const TR_BATCH = 6;
+// 免费线路会限流，失败后按这个间隔重试；超过次数就不再自动重试，等用户再次交互触发。
+const TR_RETRY_DELAYS = [3000, 8000, 20000, 45000, 60000];
+const TR_MAX_ATTEMPTS = 6;
+const trAttempts = new Map();
+const trLastAttempt = new Map();
+
+function nearViewport(node) {
+  try {
+    const rect = node.getBoundingClientRect();
+    const height = window.innerHeight || 900;
+    return rect.bottom > -400 && rect.top < height + 400;
+  } catch {
+    return true;
+  }
+}
+
+function retryDelayFor(attempts) {
+  return TR_RETRY_DELAYS[Math.min(attempts - 1, TR_RETRY_DELAYS.length - 1)];
+}
 
 /**
- * 给页面上带 data-tr 的英文块补上译文（原文保留，双语并排）。
- * 折叠的 <details> 里的正文先不翻，展开时再按需翻译，避免一次发太多请求。
+ * 给带 data-tr 的英文块补译文（原文保留，双语并排）。
+ *
+ * 只翻译进入视口的内容；展开的正文/阅读器优先。一次最多 6 条，失败按退避重试，
+ * 避免一屏 60+ 条把免费翻译线路打到限流。
  */
-async function translateRendered(root = document, { includeClosed = false } = {}) {
+async function translateRendered(root = document, { includeClosed = false, priority = false } = {}) {
   if (!state.translateOn) return;
+  const scoped = root !== document;
   const nodes = [...root.querySelectorAll("[data-tr]")].filter((node) => {
     if (node.dataset.trDone) return false;
     const text = node.textContent.trim();
     if (!text) return false;
     const details = node.closest("details");
     if (!includeClosed && details && !details.open) return false;
+    if (!scoped && !includeClosed && !nearViewport(node)) return false;
     return true;
   });
   if (!nodes.length) return;
 
-  const unique = [...new Set(nodes.map((node) => node.textContent.trim()))];
-  const missing = unique.filter((text) => !trClientCache.has(text));
-  for (let start = 0; start < missing.length; start += TR_BATCH) {
-    const batch = missing.slice(start, start + TR_BATCH);
+  const texts = [...new Set(nodes.map((node) => node.textContent.trim()))];
+  const now = Date.now();
+  const due = texts.filter((text) => {
+    if (trClientCache.has(text)) return false;
+    const attempts = trAttempts.get(text) ?? 0;
+    if (attempts === 0) return true;
+    if (attempts > TR_MAX_ATTEMPTS) return false;
+    return now - (trLastAttempt.get(text) ?? 0) >= retryDelayFor(attempts);
+  });
+  const batch = due.slice(0, TR_BATCH);
+
+  if (batch.length) {
+    updateTranslatePending(1);
     try {
       const payload = await api("/api/translate", {
         method: "POST",
-        body: JSON.stringify({ texts: batch })
+        body: JSON.stringify({ texts: batch, priority })
       });
       batch.forEach((text, index) => {
         const value = payload.translations?.[index];
-        trClientCache.set(text, value && value !== text ? value : "");
+        const failed = (payload.failed ?? []).includes(index) || !value || value === text;
+        if (failed) {
+          trAttempts.set(text, (trAttempts.get(text) ?? 0) + 1);
+          trLastAttempt.set(text, Date.now());
+        } else {
+          trClientCache.set(text, value);
+        }
       });
     } catch (error) {
       showToast(`翻译暂时不可用：${error.message}`);
-      break;
+      for (const text of batch) {
+        trAttempts.set(text, (trAttempts.get(text) ?? 0) + 1);
+        trLastAttempt.set(text, Date.now());
+      }
+    } finally {
+      updateTranslatePending(-1);
     }
   }
 
-  let filled = 0;
   for (const node of nodes) {
-    node.dataset.trDone = "1";
-    const original = node.textContent.trim();
-    const translated = trClientCache.get(original);
+    const translated = trClientCache.get(node.textContent.trim());
     if (!translated) continue;
     trHolder(node).textContent = translated;
-    filled += 1;
+    node.dataset.trDone = "1";
   }
-  if (filled) applyBilingualClass();
+  if (nodes.some((node) => node.dataset.trDone)) applyBilingualClass();
+
+  const waiting = texts.some((text) => {
+    if (trClientCache.has(text)) return false;
+    const attempts = trAttempts.get(text) ?? 0;
+    return attempts <= TR_MAX_ATTEMPTS;
+  });
+  if (waiting) {
+    const attempts = Math.max(...texts.map((text) => trAttempts.get(text) ?? 0), 0);
+    const delay = attempts > 0 ? retryDelayFor(attempts) : 700;
+    setTimeout(() => translateRendered(root, { includeClosed, priority }), delay);
+  }
 }
 
-/** 正文摘录默认折叠：用户展开时再翻译里面的段落。 */
+/** 正文摘录默认折叠：展开时用高优先级翻译里面的段落。 */
 function bindExcerptTranslation(root = document) {
   root.querySelectorAll("details.story-excerpt, details.project-excerpt").forEach((details) => {
     details.addEventListener("toggle", () => {
-      if (details.open) translateRendered(details, { includeClosed: true });
+      if (details.open) translateRendered(details, { includeClosed: true, priority: true });
     });
   });
 }
@@ -785,7 +852,7 @@ function showReader(item) {
   $("#reader-overlay").hidden = false;
   document.body.style.overflow = "hidden";
   $("#reader-close").focus();
-  translateRendered($("#reader-overlay"), { includeClosed: true });
+  translateRendered($("#reader-overlay"), { includeClosed: true, priority: true });
 }
 
 function recordOpen(event) {
@@ -890,6 +957,15 @@ async function init() {
     }
   });
   connectEvents();
+  let scrollTimer = null;
+  window.addEventListener(
+    "scroll",
+    () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => translateRendered(), 280);
+    },
+    { passive: true }
+  );
 
   try {
     const payload = await api("/api/bootstrap");

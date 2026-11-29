@@ -9,7 +9,7 @@ import { buildReport, dateInTimezone } from "./src/ranker.mjs";
 import { Notifier } from "./src/notifier.mjs";
 import { Scheduler } from "./src/scheduler.mjs";
 import { Store } from "./src/storage.mjs";
-import { Translator } from "./src/translate.mjs";
+import { Translator, discoverAi, needsTranslation } from "./src/translate.mjs";
 
 const IS_SEA = isSea();
 const ROOT = IS_SEA
@@ -39,6 +39,13 @@ const ready = store.init().then(async () => {
     );
   }
   await translator.load();
+  const ai = discoverAi();
+  if (ai) {
+    translator.setAi(ai);
+    console.log(`翻译线路：${ai.baseUrl} / ${ai.model}（复用本机已配置的 Key）`);
+  } else {
+    console.log("翻译线路：免费线路（有道 / MyMemory，有限流）");
+  }
 });
 
 function broadcast(type, data) {
@@ -99,6 +106,8 @@ async function generateReport(reason = "manual") {
     if (report.news.length || report.diy.length) {
       notifications = await notifier.send(report, config);
     }
+    // 后台预热译文：只占用空闲翻译额度，界面上的可见内容会以更高优先级插队。
+    warmTranslations(report);
     broadcast("report-complete", { report, notifications });
     return { report, notifications };
   })();
@@ -113,6 +122,23 @@ const scheduler = new Scheduler({
   store,
   run: (reason) => generateReport(reason)
 });
+
+/** 后台预翻译标题/摘要/作者/来源；不阻塞日报返回。 */
+function warmTranslations(report) {
+  const values = [];
+  for (const item of [...report.news, ...report.diy]) {
+    for (const value of [
+      item.title,
+      item.pageDescription,
+      item.author,
+      item.sourceStatus || item.source
+    ]) {
+      if (value) values.push(value);
+    }
+  }
+  if (!values.length) return;
+  translator.translate(values, { priority: false }).catch(() => {});
+}
 
 function json(response, status, value) {
   const body = JSON.stringify(value);
@@ -354,8 +380,16 @@ const server = createServer(async (request, response) => {
         : [];
       if (!texts.length) return json(response, 200, { ok: true, translations: [] });
       const target = typeof body.to === "string" && body.to ? body.to : "zh-CN";
-      const translations = await translator.translate(texts, { to: target });
-      return json(response, 200, { ok: true, translations });
+      const translations = await translator.translate(texts, {
+        to: target,
+        priority: Boolean(body.priority)
+      });
+      const failed = translations
+        .map((value, index) =>
+          value === texts[index].trim() && needsTranslation(texts[index]) ? index : -1
+        )
+        .filter((index) => index >= 0);
+      return json(response, 200, { ok: true, translations, failed });
     }
     if (url.pathname === "/api/notifications/test" && request.method === "POST") {
       const config = await store.getConfig();
