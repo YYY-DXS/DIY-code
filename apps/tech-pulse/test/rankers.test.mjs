@@ -184,3 +184,34 @@ test("report keeps source diversity and separates news from DIY", () => {
   assert.ok(report.summary.includes("科技焦点"));
   assert.equal(report.date, "2026-10-31");
 });
+
+test("manual rotation prefers items that were not shown recently", () => {
+  const items = Array.from({ length: 8 }, (_, index) =>
+    item({
+      id: `news-${index}`,
+      title: `Chip maker ${index} ships a new AI accelerator`,
+      url: `https://example.com/news-${index}`
+    })
+  );
+  const config = { ...DEFAULT_CONFIG, maxNews: 3, maxDiy: 0 };
+  const first = buildReport({ items, errors: [], config, durationMs: 10, now: NOW });
+  assert.equal(first.news.length, 3);
+  assert.equal(first.rotation.enabled, false);
+
+  const excluded = new Set(first.news.map((entry) => entry.id));
+  const second = buildReport({
+    items,
+    errors: [],
+    config,
+    durationMs: 10,
+    now: NOW,
+    excludeIds: excluded
+  });
+  assert.equal(second.rotation.enabled, true);
+  assert.equal(second.rotation.fresh, 3);
+  assert.ok(second.news.every((entry) => !excluded.has(entry.id)));
+  assert.notDeepEqual(
+    second.news.map((entry) => entry.id),
+    first.news.map((entry) => entry.id)
+  );
+});

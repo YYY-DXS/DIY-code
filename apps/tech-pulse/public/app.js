@@ -439,10 +439,17 @@ async function generateReport() {
     state.latest = payload.report;
     renderReport(payload.report);
     const failed = (payload.notifications ?? []).filter((item) => !item.ok);
+    const rotation = payload.report.rotation;
+    const fresh = Number(rotation?.fresh ?? 0);
+    const rotationNote = rotation?.enabled
+      ? fresh > 0
+        ? `已换一批：${fresh} 条新内容`
+        : "候选里暂时都是最近出现过的内容"
+      : "";
     showToast(
       failed.length
         ? "日报已生成；部分通知渠道发送失败"
-        : "今日日报已生成"
+        : rotationNote || "今日日报已生成"
     );
   } catch (error) {
     setStatus(`生成失败：${error.message}`, "error");

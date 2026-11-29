@@ -52,6 +52,10 @@ async function generateReport(reason = "manual") {
     await ready;
     const started = Date.now();
     const config = await store.getConfig();
+    const previous = await store.getState();
+    // 自动推送保持正常排序；手动「立即生成」换一批最近没上过榜的内容。
+    const manual = reason === "manual";
+    const excludeIds = manual ? new Set(previous.recentItemIds || []) : null;
     broadcast("run-status", { phase: "collecting", reason, message: "正在汇集多个来源…" });
     const collected = await collectAll(config);
     broadcast("run-status", {
@@ -62,7 +66,8 @@ async function generateReport(reason = "manual") {
     let report = buildReport({
       ...collected,
       config,
-      durationMs: Date.now() - started
+      durationMs: Date.now() - started,
+      excludeIds
     });
     broadcast("run-status", {
       phase: "media",
@@ -73,10 +78,15 @@ async function generateReport(reason = "manual") {
     report.durationMs = Date.now() - started;
     await store.saveReport(report);
     const state = await store.getState();
+    const shownIds = [...report.news, ...report.diy]
+      .map((entry) => entry.id)
+      .filter(Boolean);
+    const recentItemIds = [...new Set([...(state.recentItemIds || []), ...shownIds])].slice(-240);
     const nextState = {
       ...state,
       lastRunDate: report.date,
       lastRunAt: report.generatedAt,
+      recentItemIds,
       lastResult: {
         candidates: report.stats.candidates,
         news: report.news.length,

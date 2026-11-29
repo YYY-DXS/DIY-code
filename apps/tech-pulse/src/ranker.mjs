@@ -209,12 +209,29 @@ function whyItMatters(item) {
   return parts.join("；");
 }
 
-export function buildReport({ items, errors, config, durationMs, now = new Date() }) {
+export function buildReport({
+  items,
+  errors,
+  config,
+  durationMs,
+  now = new Date(),
+  excludeIds = null
+}) {
   const scored = scoreAndClassifyItems(items, config, now);
   const newsSorted = scored.filter((item) => item.category === "news").sort((a, b) => b.score - a.score);
   const diySorted = scored.filter((item) => item.category === "diy").sort((a, b) => b.score - a.score);
-  const news = diversityPick(newsSorted, config.maxNews, 2).map(enrich);
-  const diy = diversityPick(diySorted, config.maxDiy, 2).map(enrich);
+  const excluded = excludeIds instanceof Set ? excludeIds : new Set(excludeIds || []);
+  // 手动「立即生成」时优先挑最近没上过榜的内容；不够再回填旧内容。
+  const rotatePool = (pool) => {
+    if (!excluded.size) return pool;
+    const fresh = pool.filter((entry) => !excluded.has(entry.id));
+    const seen = pool.filter((entry) => excluded.has(entry.id));
+    return [...fresh, ...seen];
+  };
+  const news = diversityPick(rotatePool(newsSorted), config.maxNews, 2).map(enrich);
+  const diy = diversityPick(rotatePool(diySorted), config.maxDiy, 2).map(enrich);
+  const picked = [...news, ...diy];
+  const fresh = picked.filter((entry) => !excluded.has(entry.id)).length;
   const sourceCounts = scored.reduce((counts, item) => {
     counts[item.source] = (counts[item.source] ?? 0) + 1;
     return counts;
@@ -232,6 +249,12 @@ export function buildReport({ items, errors, config, durationMs, now = new Date(
     summary,
     news,
     diy,
+    rotation: {
+      enabled: excluded.size > 0,
+      excluded: excluded.size,
+      fresh,
+      total: picked.length
+    },
     stats: {
       candidates: total,
       news: newsSorted.length,

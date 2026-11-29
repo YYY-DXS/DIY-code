@@ -82,8 +82,8 @@ async function applyWindowsResources(exePath, iconPath) {
   const versions = ResEdit.Resource.VersionInfo.fromEntries(resources.entries);
   if (versions.length) {
     const version = versions[0];
-    version.setFileVersion(1, 2, 0, 0, 1033);
-    version.setProductVersion(1, 2, 0, 0, 1033);
+    version.setFileVersion(1, 3, 0, 0, 1033);
+    version.setProductVersion(1, 3, 0, 0, 1033);
     version.setStringValues(
       { lang: 1033, codepage: 1200 },
       {
