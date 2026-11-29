@@ -34,6 +34,25 @@
 | `security/` | 推送前的隐私检查与**自动脱敏**：密钥、手机号、本机用户名、健康描述等 |
 | `codex-portable/` | Codex 数据整理与迁移：四类盘点、打包还原、隐私加密 |
 
+## AEP → EffectCraft 转写
+
+把 After Effects 工程（`.aep`）转写成 EffectCraft 工程（`.ecproj`），保留合成嵌套、3D、父子、
+轨道遮罩、关键帧/缓动、效果参数、蒙版、矢量形状和表达式；两段式转写（scene.json → build.jsx → ecproj），
+中间产物可读可改可重跑。
+
+| 文件 | 作用 |
+| --- | --- |
+| `aep2ecproj/aep2ecproj.py` | 命令行入口（源码版） |
+| `aep2ecproj/aep2ec/` | 解析、映射、JSX 生成、相机烘焙、报告 |
+| `aep2ecproj/build-exe.ps1` | 用 PyInstaller 构建单文件 exe |
+| [`dist-bin/aep2ecproj.exe`](../dist-bin/aep2ecproj.exe) | Windows 免安装版（约 21 MB，需已安装 EffectCraft） |
+
+```powershell
+aep2ecproj.exe "校徽动画.aep" -o "校徽动画.ecproj" --report report.md --preview 1.5,3.5,5
+```
+
+详细用法、映射范围与限制见 [`aep2ecproj/README.md`](aep2ecproj/README.md)。
+
 ## 推送前的隐私检查与自动脱敏
 
 `tools/security/privacy_check.py` 在提交前扫一遍，**能改的直接改，改不掉的不提交**。

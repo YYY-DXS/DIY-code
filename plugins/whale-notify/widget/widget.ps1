@@ -448,7 +448,8 @@ try {
   $menu = New-Object System.Windows.Forms.ContextMenuStrip
   $script:statusItem = New-Object System.Windows.Forms.ToolStripMenuItem '状态：空闲'
   $script:statusItem.Enabled = $false
-  $showItem = New-Object System.Windows.Forms.ToolStripMenuItem '显示 / 隐藏'
+  $showCharItem = New-Object System.Windows.Forms.ToolStripMenuItem '角色显示'
+  $hideCharItem = New-Object System.Windows.Forms.ToolStripMenuItem '角色隐藏'
   $muteItem = New-Object System.Windows.Forms.ToolStripMenuItem '静音'
   $muteItem.CheckOnClick = $true
   $muteItem.Checked = $script:muted
@@ -461,7 +462,8 @@ try {
   $quitItem = New-Object System.Windows.Forms.ToolStripMenuItem '退出鲸鱼娘'
   [void]$menu.Items.Add($script:statusItem)
   [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-  [void]$menu.Items.Add($showItem)
+  [void]$menu.Items.Add($showCharItem)
+  [void]$menu.Items.Add($hideCharItem)
   [void]$menu.Items.Add($muteItem)
   [void]$menu.Items.Add($talkItem)
   [void]$menu.Items.Add($feedItem)
@@ -470,7 +472,16 @@ try {
   [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
   [void]$menu.Items.Add($quitItem)
   $script:notify.ContextMenuStrip = $menu
-  $showItem.Add_Click({ if ($window.Visibility -eq 'Visible') { $window.Hide() } else { $window.Show() } })
+  $showCharItem.Add_Click({
+    if ($window.Visibility -ne 'Visible') { $window.Show() }
+    $window.Topmost = $false
+    $window.Topmost = $true
+    Log 'menu: 角色显示'
+  })
+  $hideCharItem.Add_Click({
+    $window.Hide()
+    Log 'menu: 角色隐藏'
+  })
   $muteItem.Add_Click({
     $script:muted = $muteItem.Checked
     Save-Config
@@ -493,7 +504,11 @@ try {
   $script:notify.Add_MouseClick({
     param($sender, $eventArgs)
     if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-      if ($window.Visibility -eq 'Visible') { $window.Hide() } else { $window.Show() }
+      # Clicking the tray icon must never hide her: only bring her back and raise.
+      Log 'tray click: keep visible'
+      if ($window.Visibility -ne 'Visible') { $window.Show() }
+      $window.Topmost = $false
+      $window.Topmost = $true
     }
   })
   $script:notify.Visible = $true
