@@ -10,7 +10,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { synthesize } from './tools/edge-tts.mjs'
@@ -24,6 +24,8 @@ const MOOD_PATH = join(STATE_DIR, 'mood.json')
 const REQUEST_PATH = join(STATE_DIR, 'request.json')
 const HOST_LOG = join(STATE_DIR, 'host.log')
 const VOICE_CACHE = join(STATE_DIR, 'voice-cache')
+/** The ``dsh-persona-mood`` plugin's shared state; read-only for us. */
+const PERSONA_STATE = join(homedir(), '.dsh', 'persona-mood', 'state.json')
 const TTS_SCRIPT = join(HERE, 'tools', 'tts.py')
 const RESET_MS = 9000
 /** Do not ask the model more often than this. */
@@ -98,6 +100,8 @@ export function apply(ctx) {
   /** Last generated bubble: line, expression, spoken file, and its sequence. */
   let script = { line: '', expression: '', voice: '', summary: '', effect: '' }
   let mood = { ...DEFAULT_MOOD }
+  /** Latest snapshot of the assistant's mood, when the persona plugin is present. */
+  let mind = undefined
   let busy = false
   let lastRequestAt = 0
   /** When the next half-hourly murmur is due. */
@@ -171,6 +175,33 @@ export function apply(ctx) {
     return emotion
   }
 
+  /**
+   * Read the persona plugin's mood snapshot.
+   * @returns {{ valence: number, energy: number, irritation: number, intimacy: number, moodId: string, blend: string[] } | undefined} snapshot.
+   */
+  const readPersonaMood = () => {
+    try {
+      if (!existsSync(PERSONA_STATE)) return undefined
+      const parsed = JSON.parse(readFileSync(PERSONA_STATE, 'utf8'))
+      const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+      const valence = number(parsed.valence)
+      const energy = number(parsed.energy)
+      const irritation = number(parsed.irritation)
+      const intimacy = number(parsed.intimacy)
+      if (valence === undefined || energy === undefined || irritation === undefined || intimacy === undefined) return undefined
+      return {
+        valence: Math.round(valence),
+        energy: Math.round(energy),
+        irritation: Math.round(irritation),
+        intimacy: Math.round(intimacy),
+        moodId: typeof parsed.moodId === 'string' ? parsed.moodId : '',
+        blend: Array.isArray(parsed.moodBlend) ? parsed.moodBlend.filter((item) => typeof item === 'string') : [],
+      }
+    } catch (error) {
+      return undefined
+    }
+  }
+
   const saveMood = () => {
     try {
       mkdirSync(STATE_DIR, { recursive: true })
@@ -196,6 +227,7 @@ export function apply(ctx) {
         voice: script.voice,
         summary: script.summary,
         effect: script.effect,
+        mind,
         seq: sequence,
       }), 'utf8')
     } catch (error) {
@@ -249,6 +281,9 @@ export function apply(ctx) {
     }
     const { provider, model } = pickModel()
     const when = new Date()
+    const mindLine = mind === undefined
+      ? ''
+      : `你与小暖共用一颗心：她此刻的心情是「${mind.moodId}」${mind.blend.length > 0 ? `（${mind.blend.join('、')}）` : ''}，愉悦 ${mind.valence}、精力 ${mind.energy}、烦躁 ${mind.irritation}、亲密 ${mind.intimacy}。你的语气要顺着这个底色。`
     const angles = {
       done: '任务刚刚完成，主人可能正等着看结果。',
       error: '刚才有一步出错了，主人可能有点急。',
@@ -263,6 +298,7 @@ export function apply(ctx) {
     const prompt = [
       `当前状态：${angles[kind] ?? angles.talk}`,
       `心情 ${mood.mood}/100，对主人好感 ${mood.affinity}/100，饱食 ${mood.satiety}/100。`,
+      mindLine,
       `已经是 ${when.getHours()} 点${when.getHours() < 6 ? '，你有点困' : when.getHours() >= 22 ? '，夜挺深了' : ''}。`,
       '说一句符合人设的短台词。',
     ].join('\n')
@@ -562,6 +598,14 @@ export function apply(ctx) {
     if (waitingUntil !== 0 && Date.now() > waitingUntil) {
       waitingUntil = 0
       settle()
+    }
+    // Mirror the assistant's mood: the whale shares one heart with the persona.
+    const snapshot = readPersonaMood()
+    if (snapshot !== undefined) {
+      mind = snapshot
+      const linked = clamp(Math.round(0.6 * snapshot.valence + 0.4 * (100 - snapshot.irritation)), 0, 100)
+      mood.mood = clamp(Math.round(0.7 * linked + 0.3 * mood.mood), 0, 100)
+      mood.affinity = clamp(Math.round(0.7 * snapshot.intimacy + 0.3 * mood.affinity), 0, 100)
     }
     // Satiety drains about one point every five minutes, not every tick.
     if (Date.now() - satietyTickAt > 5 * 60000) {
