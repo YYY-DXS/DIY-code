@@ -93,3 +93,54 @@ test("HTML sanitizer removes script/style blocks without regex tag filtering", (
   assert.equal(stripHtml("<p>before</p><script>unclosed <p>hidden</p>"), "before");
   assert.equal(stripHtml("<p>2 &lt; 3 and 4 &gt; 1</p>"), "2 < 3 and 4 > 1");
 });
+
+test("JSON-LD article body and author win over teaser paragraphs", () => {
+  const html = `
+    <html><head>
+      <meta property="og:title" content="Teaser title" />
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "NewsArticle",
+        "headline": "Sakana AI builds a domestic foundation model",
+        "description": "A concise JSON-LD description.",
+        "author": { "@type": "Person", "name": "David Ha" },
+        "datePublished": "2026-11-20T08:00:00Z",
+        "publisher": { "@type": "Organization", "name": "TechCrunch" },
+        "articleBody": "Sakana AI, a Japanese AI startup, last month revealed plans to develop its own foundation model and drew attention for its impact on Japan's security sectors.\\n\\nThe company's co-founder said the upcoming model is part of a broader goal of supporting Japan's industrial and manufacturing sectors using AI, and stressed the need for domestic AI alternatives."
+      }
+      </script>
+    </head><body>
+      <div class="article-content">
+        <p>Only a short teaser paragraph is visible without JavaScript and it is not the full story.</p>
+      </div>
+    </body></html>`;
+  const result = extractWebPageContent(html, "https://techcrunch.com/story");
+  assert.equal(result.title, "Sakana AI builds a domestic foundation model");
+  assert.equal(result.author, "David Ha");
+  assert.equal(result.siteName, "TechCrunch");
+  assert.equal(result.publishedAt, "2026-11-20T08:00:00.000Z");
+  assert.match(result.content, /foundation model/);
+  assert.match(result.content, /industrial and manufacturing/);
+  assert.doesNotMatch(result.content, /short teaser/);
+});
+
+test("div and br based articles are extracted even without paragraph tags", () => {
+  const html = `
+    <html><head><title>Div based story</title>
+      <meta name="author" content="someone@example.com (Real Reporter)" />
+    </head><body>
+      <div class="article-body">
+        <div>This article body is written with divs and line breaks instead of paragraph tags, which older extractors used to miss completely.</div>
+        <br />
+        <div>Here is the second block of the same article with more context about the project and the people behind it.</div>
+        <div class="share-row">Share this article on social media</div>
+      </div>
+    </body></html>`;
+  const result = extractWebPageContent(html, "https://example.com/div-story");
+  assert.equal(result.title, "Div based story");
+  assert.equal(result.author, "Real Reporter");
+  assert.match(result.content, /written with divs/);
+  assert.match(result.content, /second block/);
+  assert.doesNotMatch(result.content, /Share this article/);
+});

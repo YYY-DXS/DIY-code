@@ -340,7 +340,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/api/translate" && request.method === "POST") {
       const body = await parseBody(request);
       const texts = Array.isArray(body.texts)
-        ? body.texts.slice(0, 60).map((value) => String(value ?? ""))
+        ? body.texts.slice(0, 120).map((value) => String(value ?? ""))
         : [];
       if (!texts.length) return json(response, 200, { ok: true, translations: [] });
       const target = typeof body.to === "string" && body.to ? body.to : "zh-CN";

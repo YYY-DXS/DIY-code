@@ -141,69 +141,91 @@ function syncTranslateButton() {
   if (!button) return;
   button.classList.toggle("is-active", state.translateOn);
   button.setAttribute("aria-pressed", state.translateOn ? "true" : "false");
+  button.title = "英文内容显示中英双语（标题 / 摘要 / 正文 / 作者 / 来源）";
   const label = $("#translate-button-label");
-  if (label) label.textContent = state.translateOn ? "译英文：开" : "译英文：关";
+  if (label) label.textContent = state.translateOn ? "双语：开" : "双语：关";
 }
 
-function restoreTranslations() {
-  $$("[data-tr][data-tr-orig]").forEach((node) => {
-    node.textContent = node.dataset.trOrig;
-    node.classList.remove("is-translated");
-    node.removeAttribute("title");
-  });
-}
-
-function toggleTranslation(node) {
-  const showingTranslation = node.textContent === node.dataset.trNew;
-  node.textContent = showingTranslation ? node.dataset.trOrig : node.dataset.trNew;
-  node.classList.toggle("is-translated", !showingTranslation);
+function applyBilingualClass() {
+  document.body.classList.toggle("tr-on", state.translateOn);
 }
 
 function setTranslate(on) {
   state.translateOn = Boolean(on);
   localStorage.setItem("techpulse.translate", state.translateOn ? "on" : "off");
   syncTranslateButton();
+  applyBilingualClass();
   if (state.translateOn) translateRendered();
-  else restoreTranslations();
 }
 
+/** 在原文节点后面放一个专属的译文节点。 */
+function trHolder(node) {
+  const slot = node.dataset.trSlot || "span";
+  let holder = node.nextElementSibling;
+  if (!holder || !holder.classList || !holder.classList.contains("tr-text")) {
+    holder = document.createElement(slot);
+    holder.className = "tr-text";
+    node.after(holder);
+  }
+  return holder;
+}
+
+const TR_BATCH = 20;
+
 /**
- * 把页面上带 data-tr 的英文块（标题 / 摘要 / whyItMatters / 摘录）批量译成中文。
- * 原文留在 data-tr-orig，点一下可以来回切换。
+ * 给页面上带 data-tr 的英文块补上译文（原文保留，双语并排）。
+ * 折叠的 <details> 里的正文先不翻，展开时再按需翻译，避免一次发太多请求。
  */
-async function translateRendered() {
+async function translateRendered(root = document, { includeClosed = false } = {}) {
   if (!state.translateOn) return;
-  const nodes = $$("[data-tr]").filter((node) => !node.dataset.trDone && node.textContent.trim());
+  const nodes = [...root.querySelectorAll("[data-tr]")].filter((node) => {
+    if (node.dataset.trDone) return false;
+    const text = node.textContent.trim();
+    if (!text) return false;
+    const details = node.closest("details");
+    if (!includeClosed && details && !details.open) return false;
+    return true;
+  });
   if (!nodes.length) return;
 
   const unique = [...new Set(nodes.map((node) => node.textContent.trim()))];
   const missing = unique.filter((text) => !trClientCache.has(text));
-  if (missing.length) {
+  for (let start = 0; start < missing.length; start += TR_BATCH) {
+    const batch = missing.slice(start, start + TR_BATCH);
     try {
       const payload = await api("/api/translate", {
         method: "POST",
-        body: JSON.stringify({ texts: missing.slice(0, 60) })
+        body: JSON.stringify({ texts: batch })
       });
-      missing.forEach((text, index) => {
+      batch.forEach((text, index) => {
         const value = payload.translations?.[index];
         trClientCache.set(text, value && value !== text ? value : "");
       });
     } catch (error) {
       showToast(`翻译暂时不可用：${error.message}`);
+      break;
     }
   }
 
+  let filled = 0;
   for (const node of nodes) {
     node.dataset.trDone = "1";
     const original = node.textContent.trim();
     const translated = trClientCache.get(original);
     if (!translated) continue;
-    node.dataset.trOrig = original;
-    node.dataset.trNew = translated;
-    node.textContent = translated;
-    node.classList.add("is-translated");
-    if (!node.closest("a")) node.title = `原文：${original}`;
+    trHolder(node).textContent = translated;
+    filled += 1;
   }
+  if (filled) applyBilingualClass();
+}
+
+/** 正文摘录默认折叠：用户展开时再翻译里面的段落。 */
+function bindExcerptTranslation(root = document) {
+  root.querySelectorAll("details.story-excerpt, details.project-excerpt").forEach((details) => {
+    details.addEventListener("toggle", () => {
+      if (details.open) translateRendered(details, { includeClosed: true });
+    });
+  });
 }
 
 function renderReport(report) {
@@ -232,6 +254,7 @@ function renderReport(report) {
   $("#diy-list").innerHTML = report.diy.length
     ? report.diy.map(renderProject).join("")
     : `<p class="empty-history">今天还没有新的 DIY 项目。GitHub 与 B站的数据源状态见页面底部。</p>`;
+  bindExcerptTranslation();
 
   const errors = report.sourceErrors ?? [];
   $("#error-note").hidden = errors.length === 0;
@@ -244,7 +267,42 @@ function renderReport(report) {
       : "本次未取得有效内容，请检查网络或来源设置",
     report.news.length || report.diy.length ? "ready" : "error"
   );
+  applyBilingualClass();
   translateRendered();
+}
+
+/** 原文 + 译文并排的通用小片段：作者、来源、whyItMatters 等行内字段。 */
+function bilingualInline(value, className = "") {
+  if (!value) return "";
+  return `<span class="${className}" data-tr data-tr-inline data-tr-slot="span">${escapeHtml(value)}</span>`;
+}
+
+/** 正文摘录：按段落完整展示（不再只看开头 1000 字），展开时再翻译。 */
+function renderExcerpt(item, kind = "story") {
+  const raw = String(item.content || "").trim();
+  const brief = String(item.pageDescription || item.summary || "").trim();
+  if (!raw || raw.length <= brief.length + 80) return "";
+  const paragraphs = raw
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const maxChars = kind === "project" ? 3_600 : 6_000;
+  const parts = [];
+  let used = 0;
+  for (const paragraph of paragraphs) {
+    if (used >= maxChars) break;
+    parts.push(paragraph);
+    used += paragraph.length;
+  }
+  if (!parts.length) return "";
+  const body = parts
+    .map((paragraph) => `<p data-tr data-tr-slot="p">${escapeHtml(paragraph)}</p>`)
+    .join("");
+  const label = kind === "project" ? "展开项目说明" : "展开网页正文摘录";
+  return `<details class="${kind}-excerpt">
+    <summary>${label} · ${parts.length} 段 · 共 ${raw.length} 字${item.mediaOffline ? " · 本地缓存" : ""}</summary>
+    <div class="excerpt-body">${body}</div>
+  </details>`;
 }
 
 function renderStory(item) {
@@ -255,8 +313,7 @@ function renderStory(item) {
   const interests = (item.matchedInterests ?? [])
     .map((interest) => `<span class="interest-chip">命中 · ${escapeHtml(interest)}</span>`)
     .join("");
-  const hasLongContent =
-    item.content && item.content.length > (item.pageDescription || item.summary || "").length + 60;
+  const source = item.sourceStatus || item.source || "";
   const image = item.image
     ? `<a class="story-image" data-track-id="${escapeHtml(item.id)}" href="${escapeHtml(
         safeUrl(item.url)
@@ -266,30 +323,35 @@ function renderStory(item) {
       </a>`
     : "";
   return `
-    <article class="story">
+    <article class="story${item.featured ? " is-featured" : ""}">
       <div class="story-rank">${String(item.rank).padStart(2, "0")}</div>
       <div>
+        ${
+          item.featured
+            ? `<div class="story-flags"><span class="badge-featured">今日推荐</span><span class="badge-featured-note">今日主推 · 编辑精选</span></div>`
+            : ""
+        }
         <h3 class="story-title">
-          <a data-track-id="${escapeHtml(item.id)}" data-tr href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
+          <a data-track-id="${escapeHtml(item.id)}" data-tr data-tr-slot="span" href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
             ${escapeHtml(item.title)}
           </a>
         </h3>
         ${image}
-        <p class="story-summary" data-tr>${escapeHtml(
+        <p class="story-summary" data-tr data-tr-slot="p">${escapeHtml(
           truncate(item.pageDescription || item.summary || "打开原文查看详细报道。")
         )}</p>
-        ${
-          hasLongContent
-            ? `<details class="story-excerpt">
-                <summary>展开网页正文摘录${item.mediaOffline ? " · 来自本地缓存" : ""}</summary>
-                <p data-tr>${escapeHtml(truncate(item.content, 1_100))}</p>
-              </details>`
-            : ""
-        }
+        ${renderExcerpt(item, "story")}
         <div class="story-meta">
-          <span class="story-source">${escapeHtml(item.sourceStatus || item.source)}</span>
+          ${
+            item.author
+              ? `<span class="story-author"><span class="meta-label">作者</span>${bilingualInline(
+                  item.author
+                )}</span>`
+              : ""
+          }
+          <span class="story-source"><span class="meta-label">来源</span>${bilingualInline(source)}</span>
           <span>${escapeHtml(formatDate(item.publishedAt))}</span>
-          <span class="story-why" data-tr>${escapeHtml(item.whyItMatters)}</span>
+          <span class="story-why">${bilingualInline(item.whyItMatters)}</span>
         </div>
         ${interests ? `<div class="interest-row">${interests}</div>` : ""}
         ${tags ? `<div class="story-tags">${tags}</div>` : ""}
@@ -312,8 +374,7 @@ function renderProject(item) {
   const interests = (item.matchedInterests ?? [])
     .map((interest) => `<span class="interest-chip">命中 · ${escapeHtml(interest)}</span>`)
     .join("");
-  const hasLongContent =
-    item.content && item.content.length > (item.pageDescription || item.summary || "").length + 60;
+  const source = item.sourceStatus || item.source || "";
   const image = item.image
     ? `<a class="project-image" data-track-id="${escapeHtml(item.id)}" href="${escapeHtml(
         safeUrl(item.url)
@@ -323,33 +384,44 @@ function renderProject(item) {
       </a>`
     : "";
   return `
-    <article class="project-card" data-rank="${String(item.rank).padStart(2, "0")}">
+    <article class="project-card${item.featured ? " is-featured" : ""}" data-rank="${String(
+      item.rank
+    ).padStart(2, "0")}">
       <div class="project-topline">
-        <span class="project-source">${escapeHtml(item.sourceStatus || item.source)}</span>
+        ${
+          item.featured
+            ? `<span class="badge-featured">今日主推</span>`
+            : `<span class="project-source">${bilingualInline(source)}</span>`
+        }
+        ${
+          item.featured
+            ? `<span class="project-source">${bilingualInline(source)}</span>`
+            : ""
+        }
         <span class="project-score">IMPACT ${Number(item.score).toFixed(1)}</span>
       </div>
       ${image}
       <h3 class="project-title">
-        <a data-track-id="${escapeHtml(item.id)}" data-tr href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
+        <a data-track-id="${escapeHtml(item.id)}" data-tr data-tr-slot="span" href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
           ${escapeHtml(item.title)}
         </a>
       </h3>
-      <p class="project-summary" data-tr>${escapeHtml(
+      <p class="project-summary" data-tr data-tr-slot="p">${escapeHtml(
         truncate(item.pageDescription || item.summary || "这是一个值得打开看看的新项目。", 165)
       )}</p>
+      ${renderExcerpt(item, "project")}
       ${
-        hasLongContent
-          ? `<details class="project-excerpt">
-              <summary>展开说明${item.mediaOffline ? " · 离线缓存" : ""}</summary>
-              <p data-tr>${escapeHtml(truncate(item.content, 900))}</p>
-            </details>`
+        item.author
+          ? `<p class="project-author"><span class="meta-label">作者</span>${bilingualInline(
+              item.author
+            )}</p>`
           : ""
       }
       ${interests ? `<div class="interest-row">${interests}</div>` : ""}
       <div class="project-bottom">
         <div class="story-tags">${tags || `<span class="tag">DIY</span>`}</div>
         <div class="project-metric">
-          <span data-tr>${escapeHtml(item.whyItMatters)}</span>
+          <span>${bilingualInline(item.whyItMatters)}</span>
           <br />
           <a class="open-link" data-track-id="${escapeHtml(item.id)}" href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">查看项目</a>
         </div>
@@ -678,17 +750,17 @@ function showReader(item) {
     image.removeAttribute("src");
     image.hidden = true;
   }
-  $("#reader-meta").textContent = `${item.source || "其他"} · ${
-    item.category === "diy" ? "DIY 项目" : "科技新闻"
-  } · ${formatDate(item.publishedAt) || item.reportDate || ""}`;
+  const metaParts = [`<span>${bilingualInline(item.source || "其他")}</span>`];
+  if (item.author) {
+    metaParts.push(`<span><span class="meta-label">作者</span>${bilingualInline(item.author)}</span>`);
+  }
+  metaParts.push(
+    `<span>${item.category === "diy" ? "DIY 项目" : "科技新闻"}</span>`,
+    `<span>${escapeHtml(formatDate(item.publishedAt) || item.reportDate || "")}</span>`
+  );
+  $("#reader-meta").innerHTML = metaParts.join(" · ");
   const readerTitle = $("#reader-title");
-  readerTitle.textContent = item.title;
-  readerTitle.setAttribute("data-tr", "");
-  delete readerTitle.dataset.trDone;
-  delete readerTitle.dataset.trOrig;
-  delete readerTitle.dataset.trNew;
-  readerTitle.classList.remove("is-translated");
-  readerTitle.removeAttribute("title");
+  readerTitle.innerHTML = `<span data-tr data-tr-slot="span">${escapeHtml(item.title)}</span>`;
   $("#reader-source-link").href = safeUrl(item.url);
   $("#reader-interests").innerHTML = (item.matchedInterests ?? [])
     .map((interest) => `<span class="interest-chip">命中 · ${escapeHtml(interest)}</span>`)
@@ -698,7 +770,7 @@ function showReader(item) {
     .map((text) => text.trim())
     .filter(Boolean);
   $("#reader-body").innerHTML = (paragraphs.length ? paragraphs : ["暂时没有可显示的正文摘录。"])
-    .map((text) => `<p>${escapeHtml(text)}</p>`)
+    .map((text) => `<p data-tr data-tr-slot="p">${escapeHtml(text)}</p>`)
     .join("");
   $("#reader-cache-note").textContent = item.mediaOffline
     ? "外部网站暂时不可用，当前显示的是本地缓存内容。"
@@ -706,7 +778,7 @@ function showReader(item) {
   $("#reader-overlay").hidden = false;
   document.body.style.overflow = "hidden";
   $("#reader-close").focus();
-  translateRendered();
+  translateRendered($("#reader-overlay"), { includeClosed: true });
 }
 
 function recordOpen(event) {
@@ -790,14 +862,8 @@ async function init() {
   });
   $("#history-button").addEventListener("click", openHistory);
   $("#translate-button").addEventListener("click", () => setTranslate(!state.translateOn));
-  document.addEventListener("click", (event) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
-    const node = event.target.closest?.("[data-tr][data-tr-orig]");
-    if (!node || node.closest("a")) return;
-    event.preventDefault();
-    toggleTranslation(node);
-  });
   syncTranslateButton();
+  applyBilingualClass();
   $("#settings-form").addEventListener("submit", submitSettings);
   $("#test-notification").addEventListener("click", testNotification);
   $("#drawer-backdrop").addEventListener("click", closeDrawers);

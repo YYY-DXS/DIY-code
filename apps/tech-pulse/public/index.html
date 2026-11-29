@@ -11,7 +11,7 @@
     <title>科技脉冲 · Daily Tech Pulse</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=1.2.0" />
   </head>
   <body>
     <div class="noise" aria-hidden="true"></div>
@@ -34,11 +34,11 @@
           </svg>
           兴趣词
         </button>
-        <button class="text-button" id="translate-button" type="button" aria-pressed="true" title="自动把英文标题、摘要译成中文（点译文可切回原文）">
+        <button class="text-button" id="translate-button" type="button" aria-pressed="true" title="英文内容显示中英双语（标题 / 摘要 / 正文 / 作者 / 来源）">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 0c2.5 2.4 4 5.6 4 9s-1.5 6.6-4 9m0-18c-2.5 2.4-4 5.6-4 9s1.5 6.6 4 9M3.5 9h17M3.5 15h17" />
           </svg>
-          <span id="translate-button-label">译英文：开</span>
+          <span id="translate-button-label">双语：开</span>
         </button>
         <button class="text-button" id="settings-button" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -372,6 +372,6 @@
     </div>
 
     <div class="toast" id="app-toast" role="status" hidden></div>
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/app.js?v=1.2.0"></script>
   </body>
 </html>

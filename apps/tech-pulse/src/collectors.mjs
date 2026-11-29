@@ -59,7 +59,7 @@ function findTagEnd(html, start) {
   return -1;
 }
 
-function parseTag(html, start) {
+export function parseTag(html, start) {
   const end = findTagEnd(html, start);
   if (end === -1) return null;
   let i = start + 1;
@@ -236,6 +236,16 @@ function safeDate(value, fallback = new Date()) {
   return Number.isNaN(date.getTime()) ? fallback.toISOString() : date.toISOString();
 }
 
+function cleanAuthor(value) {
+  const text = stripHtml(String(value ?? ""))
+    .replace(/^by\s+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  // RSS 里常见 "someone@example.com (Real Name)"，取括号中的真名。
+  const paren = text.match(/\(([^)]+)\)/);
+  return (paren ? paren[1] : text).trim().slice(0, 120);
+}
+
 export function parseRss(xml, source, feedWeight = 0.7) {
   const blocks =
     xml.match(/<item\b[\s\S]*?<\/item>/gi) ??
@@ -258,6 +268,7 @@ export function parseRss(xml, source, feedWeight = 0.7) {
         id: idFor("rss", url),
         kind: "rss",
         source,
+        author: cleanAuthor(firstTag(block, ["author", "dc:creator"])),
         title,
         url,
         summary,
@@ -337,6 +348,7 @@ export async function collectHackerNews(lookbackHours) {
       id: idFor("hn", String(item.id)),
       kind: "hackerNews",
       source: "Hacker News",
+      author: item.by || "",
       title: item.title,
       url: item.url,
       summary: stripHtml(item.text ?? "").slice(0, 420),

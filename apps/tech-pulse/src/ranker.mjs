@@ -246,6 +246,9 @@ function enrich(item, index) {
   return {
     ...item,
     rank: index + 1,
+    featured: index === 0,
+    author: item.author || "",
+    siteName: item.siteName || "",
     whyItMatters: whyItMatters(item),
     sourceStatus:
       item.corroboratingSources.length > 1
