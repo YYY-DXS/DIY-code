@@ -1,0 +1,25 @@
+{
+  "checks": [
+    {
+      "name": "fixed mode default",
+      "ok": true
+    },
+    {
+      "name": "fixed mode grip visible",
+      "ok": true
+    },
+    {
+      "name": "fixed mode handles inert",
+      "ok": true
+    },
+    {
+      "name": "mode switch in panel",
+      "ok": true
+    }
+  ],
+  "errors": [
+    "ReferenceError: document is not defined\n    at file:///C:/Users/yyy18/Desktop/harness/_staging/lumen-web/qa-v7.mjs:137:78"
+  ],
+  "passed": 4,
+  "failed": 0
+}

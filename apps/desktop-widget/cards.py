@@ -1595,31 +1595,69 @@ class ExtraHub:
         sessions = list(manager.get_sessions())
         if not sessions:
             return {}
-        session = sessions[0]
+
+        # Prefer the session that is actually playing; choosing sessions[0]
+        # can follow a paused background player and make lyrics drift.
+        session = None
+        paused_candidate = None
+        for candidate in sessions:
+            try:
+                info = candidate.get_playback_info()
+                status = ""
+                if info and info.playback_status is not None:
+                    status = getattr(info.playback_status, "name", str(info.playback_status))
+                if status.lower() == "playing":
+                    session = candidate
+                    break
+                if paused_candidate is None:
+                    paused_candidate = candidate
+            except Exception:
+                continue
+        if session is None:
+            session = paused_candidate or sessions[0]
+
         props = await session.try_get_media_properties_async()
         info = session.get_playback_info()
         status = ""
         if info and info.playback_status is not None:
             status = getattr(info.playback_status, "name", str(info.playback_status))
             status = status.capitalize()
+
+        def seconds(value):
+            if value is None:
+                return None
+            try:
+                return float(value.total_seconds())
+            except Exception:
+                return None
+
         position = 0.0
         duration = 0.0
         try:
             timeline = session.get_timeline_properties()
             if timeline is not None:
-                position = max(0.0, float(timeline.position.total_seconds()))
-                duration = max(0.0, float(timeline.end_time.total_seconds()))
+                got = seconds(timeline.position)
+                if got is not None:
+                    position = max(0.0, got)
+                start = seconds(timeline.start_time)
+                end = seconds(timeline.end_time)
+                if end is not None:
+                    duration = max(0.0, end - (start or 0.0))
         except Exception:
             pass
+
         return {
             "app": session.source_app_user_model_id,
             "title": props.title or "",
             "artist": props.artist or "",
             "album": props.album_title or "",
             "status": status,
-            # 2 秒一档就够了：歌词按行跳，界面不用每秒重绘
-            "position": round(position / 2) * 2,
-            "duration": duration,
+            # Keep the exact position. Quantizing it (the old 2s round) made
+            # lyrics jump one line late/early; the page interpolates from this
+            # exact sample + timestamp.
+            "position": round(position, 3),
+            "duration": round(duration, 3),
+            "position_updated": time.time(),
         }
 
     def _refresh_media(self):

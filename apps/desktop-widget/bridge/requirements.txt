@@ -1,0 +1,13 @@
+# bridge/server.py 本身只用 Python 标准库（http.server / json / threading ...）。
+# 但它复用 desktop-widget 的数据层模块，所以要能 import widget.py 就需要 Pillow。
+#
+#     python -m pip install -r bridge/requirements.txt
+
+pillow
+
+# 可选：音乐卡（标题 / 歌手 / 播放状态）和“播放 / 上一首 / 下一首”按钮需要
+# WinRT 投影。没装也能跑：media.error 会说明缺失，其它卡片不受影响。
+# 只有你的 Python 版本有对应 wheel 时才装（目前 3.14 可能还没有 wheel）。
+# winrt-Windows.Media.Control
+# winrt-Windows.Foundation
+# winrt-Windows.Foundation.Collections

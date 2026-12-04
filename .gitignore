@@ -57,3 +57,7 @@ id_rsa*
 # 运行日志与本地数据库
 *.sqlite
 *.db
+# WebView2 宿主的构建产物与运行证据（build.ps1 生成）
+apps/desktop-widget/host/*.exe
+apps/desktop-widget/host/*.dll
+apps/desktop-widget/host/evidence-*.txt

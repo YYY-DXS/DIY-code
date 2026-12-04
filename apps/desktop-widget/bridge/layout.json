@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "saved": true,
+  "updated": "2026-11-28T15:34:39",
+  "scale": 0.55,
+  "positions": {
+    "weather": [
+      1016,
+      11
+    ],
+    "balance": [
+      1445,
+      25
+    ],
+    "system": [
+      1609,
+      25
+    ],
+    "volume": [
+      1766,
+      25
+    ],
+    "music": [
+      1609,
+      252
+    ],
+    "battery": [
+      1166,
+      128
+    ],
+    "calendar": [
+      1616,
+      128
+    ]
+  },
+  "spans": {
+    "weather": [
+      1,
+      2
+    ],
+    "balance": [
+      1,
+      1
+    ],
+    "system": [
+      1,
+      2
+    ],
+    "volume": [
+      1,
+      2
+    ],
+    "music": [
+      2,
+      1
+    ],
+    "battery": [
+      1,
+      1
+    ],
+    "calendar": [
+      1,
+      1
+    ]
+  },
+  "visible": {
+    "weather": false,
+    "balance": true,
+    "system": true,
+    "volume": true,
+    "music": true,
+    "battery": false,
+    "calendar": false
+  },
+  "hidden": [
+    "weather",
+    "battery",
+    "calendar"
+  ],
+  "viewport": {
+    "w": 1920,
+    "h": 1032
+  },
+  "mode": "free",
+  "layouts": {
+    "fixed": {
+      "cards": {
+        "weather": {
+          "x": 1016,
+          "y": 11,
+          "w": 143,
+          "h": 227,
+          "span": [
+            1,
+            2
+          ],
+          "visible": true
+        },
+        "balance": {
+          "x": 1166,
+          "y": 11,
+          "w": 143,
+          "h": 110,
+          "span": [
+            1,
+            1
+          ],
+          "visible": true
+        },
+        "system": {
+          "x": 1316,
+          "y": 11,
+          "w": 143,
+          "h": 227,
+          "span": [
+            1,
+            2
+          ],
+          "visible": true
+        },
+        "volume": {
+          "x": 1466,
+          "y": 11,
+          "w": 143,
+          "h": 227,
+          "span": [
+            1,
+            2
+          ],
+          "visible": true
+        },
+        "music": {
+          "x": 1616,
+          "y": 11,
+          "w": 293,
+          "h": 110,
+          "span": [
+            2,
+            1
+          ],
+          "visible": true
+        },
+        "battery": {
+          "x": 1166,
+          "y": 128,
+          "w": 143,
+          "h": 110,
+          "span": [
+            1,
+            1
+          ],
+          "visible": true
+        },
+        "calendar": {
+          "x": 1616,
+          "y": 128,
+          "w": 143,
+          "h": 110,
+          "span": [
+            1,
+            1
+          ],
+          "visible": true
+        }
+      },
+      "add": {
+        "x": 1766,
+        "y": 128
+      },
+      "addVisible": true
+    },
+    "free": {
+      "cards": {
+        "weather": {
+          "x": 1016,
+          "y": 11,
+          "w": 143,
+          "h": 227,
+          "span": [
+            1,
+            2
+          ],
+          "visible": false
+        },
+        "balance": {
+          "x": 1445,
+          "y": 25,
+          "w": 143,
+          "h": 110,
+          "span": [
+            1,
+            1
+          ],
+          "visible": true
+        },
+        "system": {
+          "x": 1609,
+          "y": 25,
+          "w": 147,
+          "h": 220,
+          "span": [
+            1,
+            2
+          ],
+          "visible": true
+        },
+        "volume": {
+          "x": 1766,
+          "y": 25,
+          "w": 136,
+          "h": 220,
+          "span": [
+            1,
+            2
+          ],
+          "visible": true
+        },
+        "music": {
+          "x": 1609,
+          "y": 252,
+          "w": 293,
+          "h": 151,
+          "span": [
+            2,
+            1
+          ],
+          "visible": true
+        },
+        "battery": {
+          "x": 1166,
+          "y": 128,
+          "w": 143,
+          "h": 110,
+          "span": [
+            1,
+            1
+          ],
+          "visible": false
+        },
+        "calendar": {
+          "x": 1616,
+          "y": 128,
+          "w": 143,
+          "h": 110,
+          "span": [
+            1,
+            1
+          ],
+          "visible": false
+        }
+      },
+      "add": {
+        "x": 1766,
+        "y": 128
+      },
+      "addVisible": false
+    }
+  },
+  "cards": {
+    "weather": {
+      "x": 1016,
+      "y": 11,
+      "w": 143,
+      "h": 227,
+      "span": [
+        1,
+        2
+      ],
+      "visible": false
+    },
+    "balance": {
+      "x": 1445,
+      "y": 25,
+      "w": 143,
+      "h": 110,
+      "span": [
+        1,
+        1
+      ],
+      "visible": true
+    },
+    "system": {
+      "x": 1609,
+      "y": 25,
+      "w": 147,
+      "h": 220,
+      "span": [
+        1,
+        2
+      ],
+      "visible": true
+    },
+    "volume": {
+      "x": 1766,
+      "y": 25,
+      "w": 136,
+      "h": 220,
+      "span": [
+        1,
+        2
+      ],
+      "visible": true
+    },
+    "music": {
+      "x": 1609,
+      "y": 252,
+      "w": 293,
+      "h": 151,
+      "span": [
+        2,
+        1
+      ],
+      "visible": true
+    },
+    "battery": {
+      "x": 1166,
+      "y": 128,
+      "w": 143,
+      "h": 110,
+      "span": [
+        1,
+        1
+      ],
+      "visible": false
+    },
+    "calendar": {
+      "x": 1616,
+      "y": 128,
+      "w": 143,
+      "h": 110,
+      "span": [
+        1,
+        1
+      ],
+      "visible": false
+    }
+  },
+  "showLyrics": true,
+  "add": {
+    "x": 1766,
+    "y": 128,
+    "span": [
+      1,
+      1
+    ],
+    "visible": false
+  }
+}
