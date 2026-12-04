@@ -9,7 +9,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,8 @@ const HOST_LOG = join(STATE_DIR, 'host.log')
 const VOICE_CACHE = join(STATE_DIR, 'voice-cache')
 /** The ``dsh-persona-mood`` plugin's shared state; read-only for us. */
 const PERSONA_STATE = join(homedir(), '.dsh', 'persona-mood', 'state.json')
+/** The pet's only write path into the persona plugin: a request, never its state. */
+const PERSONA_NUDGE = join(homedir(), '.dsh', 'persona-mood', 'whale-nudge.json')
 const TTS_SCRIPT = join(HERE, 'tools', 'tts.py')
 const RESET_MS = 9000
 /** Do not ask the model more often than this. */
@@ -102,6 +104,7 @@ export function apply(ctx) {
   let mood = { ...DEFAULT_MOOD }
   /** Latest snapshot of the assistant's mood, when the persona plugin is present. */
   let mind = undefined
+  let nudgeSeq = 0
   let busy = false
   let lastRequestAt = 0
   /** When the next half-hourly murmur is due. */
@@ -199,6 +202,23 @@ export function apply(ctx) {
       }
     } catch (error) {
       return undefined
+    }
+  }
+
+  /**
+   * Ask the persona plugin to absorb one small mood nudge (atomic replace).
+   * @param {{ valence?: number, energy?: number, irritation?: number, intimacy?: number }} payload - deltas.
+   */
+  const sendNudge = (payload) => {
+    try {
+      if (!existsSync(PERSONA_STATE)) return
+      nudgeSeq += 1
+      const temp = `${PERSONA_NUDGE}.tmp`
+      writeFileSync(temp, JSON.stringify({ seq: nudgeSeq, at: Date.now(), ...payload }), 'utf8')
+      renameSync(temp, PERSONA_NUDGE)
+      hostLog(`nudge ${JSON.stringify(payload)}`)
+    } catch (error) {
+      hostLog(`nudge failed: ${error && error.message ? error.message : String(error)}`)
     }
   }
 
@@ -457,6 +477,7 @@ export function apply(ctx) {
     const kind = request && typeof request.kind === 'string' ? request.kind : ''
     lastRequestAt = Date.now()
     if (kind === 'pat') {
+      sendNudge({ valence: 1, intimacy: 2 })
       mood.patted += 1
       mood.affinity = clamp(mood.affinity + 2, 0, 100)
       mood.mood = clamp(mood.mood + 1, 0, 100)
@@ -478,6 +499,7 @@ export function apply(ctx) {
         mood.feedAttempts = (mood.feedAttempts ?? 0) + 1
         const angry = full || mood.feedAttempts >= 2
         if (angry) {
+          sendNudge({ valence: -1, irritation: 1 })
           mood.mood = clamp(mood.mood - 4, 0, 100)
           mood.affinity = clamp(mood.affinity - 2, 0, 100)
           saveMood()
@@ -493,6 +515,7 @@ export function apply(ctx) {
         }
         return
       }
+      sendNudge({ valence: 1, intimacy: 1, energy: 2 })
       meals[meal.id] = true
       mood.feedAttempts = 0
       mood.fed += 1
