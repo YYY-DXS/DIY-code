@@ -1,8 +1,14 @@
-# DIY 软件合集 v2.2.10
+# DIY 软件合集 v2.2.11
 
 本次发布新增 AEP → EffectCraft 转写器，并把它做成 Windows 单文件 exe 附在 Release 附件里。
 
 本次发行在 v2.2.5（AEP → EffectCraft 转写器）基础上，更新了科技脉冲的正文提取与双语显示。
+
+## v2.2.11 修复
+
+- **桌面快捷方式图标恢复显示**。Windows 资源管理器读不到仓库目录里的 `.ico`（中文路径、跨账户目录或图标缓存命失败）时，
+  快捷方式会显示成白纸。`fix-shortcuts.ps1` 现在把图标统一复制到 `%LOCALAPPDATA%\\SelfMadeApps\\icons` 再引用，
+  并已在本机清缓存后验证桌面图标全部恢复。
 
 ## v2.2.10 修复
 

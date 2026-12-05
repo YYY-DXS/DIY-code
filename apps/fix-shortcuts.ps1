@@ -21,6 +21,25 @@ function Resolve-First([string[]]$Candidates) {
   return $null
 }
 
+# 图标统一复制到用户目录再引用。
+# 仓库常放在中文路径或别的账户目录下，Windows 资源管理器有时读不到那里的 .ico，
+# 快捷方式就会显示成白纸图标；复制到 %LOCALAPPDATA% 下最稳。
+$iconsDir = Join-Path $env:LOCALAPPDATA 'SelfMadeApps\icons'
+function Use-StableIcon([string]$Source, [string]$Name, [string]$Fallback = "$powershell,0") {
+  if (-not $Source) { return $Fallback }
+  $iconPath = ($Source -split ',')[0].Trim('"')
+  if (-not (Test-Path -LiteralPath $iconPath)) { return $Fallback }
+  if ($iconPath -match '\.exe$') { return "$iconPath,0" }
+  try {
+    New-Item -ItemType Directory -Force -Path $iconsDir | Out-Null
+    $target = Join-Path $iconsDir ($Name + '.ico')
+    Copy-Item -LiteralPath $iconPath -Destination $target -Force
+    return "$target,0"
+  } catch {
+    return "$iconPath,0"
+  }
+}
+
 function Save-Shortcut([string]$Path, [string]$Target, [string]$Arguments, [string]$WorkDir, [string]$Icon, [string]$Description) {
   $shortcut = $shell.CreateShortcut($Path)
   $shortcut.TargetPath = $Target
@@ -57,9 +76,8 @@ if ($techPulse) {
 $widgetScript = Join-Path $repo 'apps\desktop-widget\launch-cards.ps1'
 if (Test-Path -LiteralPath $widgetScript) {
   $widgetArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $widgetScript + '"'
-  $widgetIcon = "$powershell,0"
   $widgetIconPath = Join-Path $repo 'apps\desktop-widget\assets\app.ico'
-  if (Test-Path -LiteralPath $widgetIconPath) { $widgetIcon = "$widgetIconPath,0" }
+  $widgetIcon = Use-StableIcon $widgetIconPath 'desktop-widget' "$powershell,0"
   Save-App '桌面小组件' $powershell $widgetArgs (Split-Path -Parent $widgetScript) $widgetIcon '天气 / DeepSeek 余额 / 系统资源卡片'
 } else {
   Write-Warning '找不到 desktop-widget\launch-cards.ps1'
@@ -67,9 +85,8 @@ if (Test-Path -LiteralPath $widgetScript) {
 
 # 电脑管家
 $pcScript = Join-Path $repo 'apps\pc-toolkit\PcToolkitGui.ps1'
-$pcIcon = "$powershell,0"
 $pcIconPath = Join-Path $repo 'apps\pc-toolkit\assets\app.ico'
-if (Test-Path -LiteralPath $pcIconPath) { $pcIcon = "$pcIconPath,0" }
+$pcIcon = Use-StableIcon $pcIconPath 'pc-toolkit' "$powershell,0"
 if (Test-Path -LiteralPath $pcScript) {
   $pcArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $pcScript + '"'
   Save-App '电脑管家' $powershell $pcArgs (Split-Path -Parent $pcScript) $pcIcon '系统体检 / 修复 / 清理 / 文件整理'
@@ -80,9 +97,8 @@ if (Test-Path -LiteralPath $pcScript) {
 # Codex 环境搬运
 $codexCmd = Join-Path $repo 'apps\codex-portable\codex-portable.cmd'
 if (Test-Path -LiteralPath $codexCmd) {
-  $codexIcon = "$env:SystemRoot\System32\cmd.exe,0"
   $codexIconPath = Join-Path $repo 'apps\codex-portable\assets\app.ico'
-  if (Test-Path -LiteralPath $codexIconPath) { $codexIcon = "$codexIconPath,0" }
+  $codexIcon = Use-StableIcon $codexIconPath 'codex-portable' "$env:SystemRoot\System32\cmd.exe,0"
   Save-App 'Codex 环境搬运' $codexCmd '' (Split-Path -Parent $codexCmd) $codexIcon 'Codex 工作环境盘点 / 打包 / 还原'
 } else {
   Write-Warning '找不到 codex-portable.cmd'
@@ -94,9 +110,8 @@ $rawCandidates += Get-ChildItem (Join-Path $desktop 'codex') -Recurse -Filter 'R
   Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName }
 $rawExe = Resolve-First $rawCandidates
 if ($rawExe) {
-  $rawIcon = "$rawExe,0"
   $rawIconPath = Join-Path $repo 'apps\raw-to-jpg\build\app.ico'
-  if (Test-Path -LiteralPath $rawIconPath) { $rawIcon = "$rawIconPath,0" }
+  $rawIcon = Use-StableIcon $rawIconPath 'raw-to-jpg' "$rawExe,0"
   Save-App 'RAW 转 JPG' $rawExe '' (Split-Path -Parent $rawExe) $rawIcon '批量 RAW / 图片转 JPG'
 } else {
   Write-Warning '找不到 RAW 转 JPG 的 exe'
@@ -110,9 +125,8 @@ if ($pulseExe) {
   $pulseScript = Join-Path $repo 'apps\dsh-plugin-pulse\start-pulse.ps1'
   if (Test-Path -LiteralPath $pulseScript) {
     $pulseArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $pulseScript + '"'
-    $pulseFallbackIcon = "$powershell,0"
     $pulseIconPath = Join-Path $repo 'apps\dsh-plugin-pulse\assets\icon.ico'
-    if (Test-Path -LiteralPath $pulseIconPath) { $pulseFallbackIcon = "$pulseIconPath,0" }
+    $pulseFallbackIcon = Use-StableIcon $pulseIconPath 'dsh-plugin-pulse' "$powershell,0"
     Save-App 'DSH 插件脉冲面板' $powershell $pulseArgs (Split-Path -Parent $pulseScript) $pulseFallbackIcon '可视化安装 / 卸载 / 诊断 DSH 插件'
   } else {
     Write-Warning '找不到 DSH 插件脉冲面板'
@@ -128,8 +142,7 @@ if ($installerExe) {
   if (Test-Path -LiteralPath $installerScript) {
     $installerArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $installerScript + '"'
     $installerIconPath = Join-Path $repo 'apps\dsh-plugin-pulse\assets\icon.ico'
-    $installerIcon = "$powershell,0"
-    if (Test-Path -LiteralPath $installerIconPath) { $installerIcon = "$installerIconPath,0" }
+    $installerIcon = Use-StableIcon $installerIconPath 'dsh-plugin-installer' "$powershell,0"
     Save-App 'DSH 插件安装面板' $powershell $installerArgs (Split-Path -Parent $installerScript) $installerIcon 'DSH 插件安装面板（网页版）'
   } else {
     Write-Warning '找不到 DSH 插件安装面板'
@@ -144,9 +157,8 @@ if (Test-Path -LiteralPath $hubExe) {
   # 没有编译好的 exe 时退回 PowerShell 面板，但图标仍用插件自己的 app.ico
   $hubPanel = Join-Path $repo 'plugins\deepseek-hub\desktop\HubPanel.ps1'
   if (Test-Path -LiteralPath $hubPanel) {
-    $hubIcon = "$powershell,0"
     $hubIconPath = Join-Path $repo 'plugins\deepseek-hub\desktop\app.ico'
-    if (Test-Path -LiteralPath $hubIconPath) { $hubIcon = "$hubIconPath,0" }
+    $hubIcon = Use-StableIcon $hubIconPath 'deepseek-hub' "$powershell,0"
     $hubArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $hubPanel + '"'
     Save-App 'DeepSeek Hub 面板' $powershell $hubArgs (Split-Path -Parent $hubPanel) $hubIcon 'DeepSeek 会话同步与发布状态面板'
   } else {
@@ -157,9 +169,8 @@ if (Test-Path -LiteralPath $hubExe) {
 # 鲸鱼娘桌宠（托盘图标来自 assets\tray.ico）
 $whaleCmd = Join-Path $repo 'plugins\whale-notify\启动鲸鱼娘桌宠.cmd'
 if (Test-Path -LiteralPath $whaleCmd) {
-  $whaleIcon = "$env:SystemRoot\System32\cmd.exe,0"
   $whaleIconPath = Join-Path $repo 'plugins\whale-notify\assets\tray.ico'
-  if (Test-Path -LiteralPath $whaleIconPath) { $whaleIcon = "$whaleIconPath,0" }
+  $whaleIcon = Use-StableIcon $whaleIconPath 'whale-notify' "$env:SystemRoot\System32\cmd.exe,0"
   Save-App '鲸鱼娘桌宠' $whaleCmd '' (Split-Path -Parent $whaleCmd) $whaleIcon 'DSH 回合结束 / 等待回复时的桌面提示'
 }
 
@@ -180,9 +191,8 @@ $lumenPy = Resolve-First @(
 )
 if ((Test-Path -LiteralPath $lumenEntry) -and $lumenPy) {
   $lumenArgs = '"' + $lumenEntry + '"'
-  $lumenIcon = "$lumenPy,0"
   $lumenIconPath = Join-Path $repo 'apps\lumen-translate\assets\lumen.ico'
-  if (Test-Path -LiteralPath $lumenIconPath) { $lumenIcon = "$lumenIconPath,0" }
+  $lumenIcon = Use-StableIcon $lumenIconPath 'lumen-translate' "$lumenPy,0"
   Save-App 'Lumen 译' $lumenPy $lumenArgs (Split-Path -Parent $lumenEntry) $lumenIcon '划词 / 截图翻译'
 } else {
   Write-Warning '找不到 Lumen 译的入口或 pythonw'
@@ -191,9 +201,8 @@ if ((Test-Path -LiteralPath $lumenEntry) -and $lumenPy) {
 # 汉化工具（命令行）
 $hanhuaCmd = Join-Path $repo 'apps\hanhua-kit\run.cmd'
 if (Test-Path -LiteralPath $hanhuaCmd) {
-  $hanhuaIcon = "$env:SystemRoot\System32\cmd.exe,0"
   $hanhuaIconPath = Join-Path $repo 'apps\hanhua-kit\assets\app.ico'
-  if (Test-Path -LiteralPath $hanhuaIconPath) { $hanhuaIcon = "$hanhuaIconPath,0" }
+  $hanhuaIcon = Use-StableIcon $hanhuaIconPath 'hanhua-kit' "$env:SystemRoot\System32\cmd.exe,0"
   Save-App '汉化工具' $hanhuaCmd '' (Split-Path -Parent $hanhuaCmd) $hanhuaIcon '通用软件汉化流水线（命令行）'
 } else {
   Write-Warning '找不到 hanhua-kit\run.cmd'
