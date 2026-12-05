@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 # 修复/重建所有自制软件的桌面、开始菜单与开机启动快捷方式
 # 用法：powershell -ExecutionPolicy Bypass -File .\fix-shortcuts.ps1
 
@@ -110,7 +110,10 @@ if ($pulseExe) {
   $pulseScript = Join-Path $repo 'apps\dsh-plugin-pulse\start-pulse.ps1'
   if (Test-Path -LiteralPath $pulseScript) {
     $pulseArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $pulseScript + '"'
-    Save-App 'DSH 插件脉冲面板' $powershell $pulseArgs (Split-Path -Parent $pulseScript) "$powershell,0" '可视化安装 / 卸载 / 诊断 DSH 插件'
+    $pulseFallbackIcon = "$powershell,0"
+    $pulseIconPath = Join-Path $repo 'apps\dsh-plugin-pulse\assets\icon.ico'
+    if (Test-Path -LiteralPath $pulseIconPath) { $pulseFallbackIcon = "$pulseIconPath,0" }
+    Save-App 'DSH 插件脉冲面板' $powershell $pulseArgs (Split-Path -Parent $pulseScript) $pulseFallbackIcon '可视化安装 / 卸载 / 诊断 DSH 插件'
   } else {
     Write-Warning '找不到 DSH 插件脉冲面板'
   }
@@ -124,7 +127,10 @@ if ($installerExe) {
   $installerScript = Join-Path $repo 'apps\dsh-plugin-pulse\start.ps1'
   if (Test-Path -LiteralPath $installerScript) {
     $installerArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $installerScript + '"'
-    Save-App 'DSH 插件安装面板' $powershell $installerArgs (Split-Path -Parent $installerScript) "$powershell,0" 'DSH 插件安装面板（网页版）'
+    $installerIconPath = Join-Path $repo 'apps\dsh-plugin-pulse\assets\icon.ico'
+    $installerIcon = "$powershell,0"
+    if (Test-Path -LiteralPath $installerIconPath) { $installerIcon = "$installerIconPath,0" }
+    Save-App 'DSH 插件安装面板' $powershell $installerArgs (Split-Path -Parent $installerScript) $installerIcon 'DSH 插件安装面板（网页版）'
   } else {
     Write-Warning '找不到 DSH 插件安装面板'
   }
@@ -135,7 +141,35 @@ $hubExe = Join-Path $repo 'plugins\deepseek-hub\desktop\DeepSeekHubPanel.exe'
 if (Test-Path -LiteralPath $hubExe) {
   Save-App 'DeepSeek Hub 面板' $hubExe '' (Split-Path -Parent $hubExe) "$hubExe,0" 'DeepSeek 会话同步与发布状态面板'
 } else {
-  Write-Warning '找不到 DeepSeekHubPanel.exe'
+  # 没有编译好的 exe 时退回 PowerShell 面板，但图标仍用插件自己的 app.ico
+  $hubPanel = Join-Path $repo 'plugins\deepseek-hub\desktop\HubPanel.ps1'
+  if (Test-Path -LiteralPath $hubPanel) {
+    $hubIcon = "$powershell,0"
+    $hubIconPath = Join-Path $repo 'plugins\deepseek-hub\desktop\app.ico'
+    if (Test-Path -LiteralPath $hubIconPath) { $hubIcon = "$hubIconPath,0" }
+    $hubArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $hubPanel + '"'
+    Save-App 'DeepSeek Hub 面板' $powershell $hubArgs (Split-Path -Parent $hubPanel) $hubIcon 'DeepSeek 会话同步与发布状态面板'
+  } else {
+    Write-Warning '找不到 DeepSeek Hub 面板'
+  }
+}
+
+# 鲸鱼娘桌宠（托盘图标来自 assets\tray.ico）
+$whaleCmd = Join-Path $repo 'plugins\whale-notify\启动鲸鱼娘桌宠.cmd'
+if (Test-Path -LiteralPath $whaleCmd) {
+  $whaleIcon = "$env:SystemRoot\System32\cmd.exe,0"
+  $whaleIconPath = Join-Path $repo 'plugins\whale-notify\assets\tray.ico'
+  if (Test-Path -LiteralPath $whaleIconPath) { $whaleIcon = "$whaleIconPath,0" }
+  Save-App '鲸鱼娘桌宠' $whaleCmd '' (Split-Path -Parent $whaleCmd) $whaleIcon 'DSH 回合结束 / 等待回复时的桌面提示'
+}
+
+# AEP → EffectCraft 转写器（有构建产物时才建快捷方式）
+$aepExe = Resolve-First @(
+  (Join-Path $repo 'dist-bin\aep2ecproj.exe'),
+  (Join-Path $repo 'tools\aep2ecproj\dist\aep2ecproj.exe')
+)
+if ($aepExe) {
+  Save-App 'AEP 转写器' $aepExe '' (Split-Path -Parent $aepExe) "$aepExe,0" '把 After Effects 工程转写成 EffectCraft 工程'
 }
 
 # Lumen 译

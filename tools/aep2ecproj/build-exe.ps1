@@ -1,4 +1,4 @@
-﻿# 构建 aep2ecproj.exe（Windows 单文件）
+# 构建 aep2ecproj.exe（Windows 单文件）
 # 用法：
 #   .\build-exe.ps1                     # 构建到仓库根目录 dist-bin/
 #   .\build-exe.ps1 -PythonExe "<python.exe>" -OutDir dist-bin
@@ -26,6 +26,11 @@ $pyiArgs = @(
 # 有本地效果目录缓存就一起打进去（首次运行少一次探测）
 if (Test-Path (Join-Path $here 'data\ec_catalog.json')) {
     $pyiArgs += @('--add-data', 'data;aep2ec\data')
+}
+# 应用图标：资源管理器、任务栏、快捷方式都读它
+$iconPath = Join-Path $here 'assets\app.ico'
+if (Test-Path -LiteralPath $iconPath) {
+    $pyiArgs += @('--icon', $iconPath)
 }
 $pyiArgs += 'aep2ecproj.py'
 
