@@ -1,4 +1,4 @@
-# 构建 aep2ecproj.exe（Windows 单文件）
+﻿# 构建 aep2ecproj.exe（Windows 单文件）
 # 用法：
 #   .\build-exe.ps1                     # 构建到仓库根目录 dist-bin/
 #   .\build-exe.ps1 -PythonExe "<python.exe>" -OutDir dist-bin

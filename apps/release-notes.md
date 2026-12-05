@@ -1,8 +1,14 @@
-# DIY 软件合集 v2.2.9
+# DIY 软件合集 v2.2.10
 
 本次发布新增 AEP → EffectCraft 转写器，并把它做成 Windows 单文件 exe 附在 Release 附件里。
 
 本次发行在 v2.2.5（AEP → EffectCraft 转写器）基础上，更新了科技脉冲的正文提取与双语显示。
+
+## v2.2.10 修复
+
+- **修复 Windows PowerShell 5.1 下脚本无法解析**：`apps/fix-shortcuts.ps1` 与 `tools/aep2ecproj/build-exe.ps1`
+  之前丢了 UTF-8 BOM，PowerShell 5.1 会把中文按 ANSI 解析导致「字符串缺少终止符」。已恢复 BOM，
+  本机双击/命令行运行快捷方式修复脚本不再报错。
 
 ## v2.2.9 更新
 

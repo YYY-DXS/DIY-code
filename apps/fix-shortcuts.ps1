@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 # 修复/重建所有自制软件的桌面、开始菜单与开机启动快捷方式
 # 用法：powershell -ExecutionPolicy Bypass -File .\fix-shortcuts.ps1
 
