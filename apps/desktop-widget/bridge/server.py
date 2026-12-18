@@ -579,6 +579,13 @@ class Bridge:
         self._lock = threading.RLock()
         self._layout_lock = threading.Lock()
         self._refresh_running = False
+        # 前端刷新按钮需要知道“何时结束、成功还是失败”，而不只是拿到
+        # “线程已启动”。这些字段很小，随 /state 快照一起返回，避免再开接口。
+        self._refresh_seq = 0
+        self._refresh_started_at = None
+        self._refresh_finished_at = None
+        self._refresh_ok = None
+        self._refresh_message = ""
         self._sampler_thread = None
 
         # 数据层
@@ -946,6 +953,14 @@ class Bridge:
             "media": self._snapshot_media(media_raw),
             "battery": self._snapshot_battery(battery_raw),
             "calendar": self._snapshot_calendar(calendar_raw),
+            "refresh": {
+                "running": bool(self._refresh_running),
+                "seq": int(self._refresh_seq),
+                "started_at": self._refresh_started_at,
+                "finished_at": self._refresh_finished_at,
+                "ok": self._refresh_ok,
+                "message": str(self._refresh_message or ""),
+            },
         }
 
     def health(self) -> dict:
@@ -1121,31 +1136,56 @@ class Bridge:
             return self._fail(action, "数据层未加载")
         with self._lock:
             if self._refresh_running:
-                return self._ok(action, already_running=True)
+                return self._ok(action, already_running=True, seq=self._refresh_seq)
             self._refresh_running = True
+            self._refresh_seq += 1
+            seq = self._refresh_seq
+            self._refresh_started_at = round(time.time(), 3)
+            self._refresh_finished_at = None
+            self._refresh_ok = None
+            self._refresh_message = "正在刷新"
 
         def run() -> None:
+            ok = True
+            message = "已刷新"
             try:
                 hub.refresh_now()
-            except Exception:
-                pass
+            except Exception as exc:
+                ok = False
+                message = f"刷新调度失败：{exc!r}"
+                log(message)
             for name in ("_fetch_weather", "_fetch_balance"):
                 fn = getattr(hub, name, None)
                 if callable(fn):
                     try:
                         fn()
                     except Exception as exc:
+                        ok = False
+                        message = f"{name} 失败"
                         log(f"{name} 失败：{exc!r}")
+            try:
+                snapshot = hub.snapshot()
+                if isinstance(snapshot, dict) and snapshot.get("balance_ok") is False:
+                    ok = False
+                    message = str(snapshot.get("balance_note") or "余额刷新失败")
+            except Exception:
+                pass
             with self._lock:
                 self._refresh_running = False
+                self._refresh_finished_at = round(time.time(), 3)
+                self._refresh_ok = ok
+                self._refresh_message = message
 
         try:
             threading.Thread(target=run, name="lumen-refresh", daemon=True).start()
         except Exception as exc:
             with self._lock:
                 self._refresh_running = False
+                self._refresh_finished_at = round(time.time(), 3)
+                self._refresh_ok = False
+                self._refresh_message = "刷新线程启动失败"
             return self._fail(action, f"刷新线程启动失败：{exc!r}")
-        return self._ok(action, started=True)
+        return self._ok(action, started=True, seq=seq)
 
     def perform_action(self, data) -> tuple[int, dict]:
         """POST /action 的核心。返回 (HTTP 状态码, JSON 体)。"""

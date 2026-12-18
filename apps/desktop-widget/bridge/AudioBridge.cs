@@ -42,27 +42,70 @@ namespace AudioMixer
     internal static class AudioMaster
     {
         private static IAudioEndpointVolume _endpoint;
+        private static string _deviceId;
 
-        internal static IAudioEndpointVolume Endpoint()
+        private static IMMDevice DefaultDevice(out string deviceId)
         {
-            if (_endpoint != null) return _endpoint;
+            deviceId = null;
             try
             {
                 var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
                 IMMDevice device;
                 if (enumerator.GetDefaultAudioEndpoint(0, 0, out device) != 0 || device == null)
                     return null;
+                string id;
+                if (device.GetId(out id) == 0) deviceId = id;
+                return device;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static IAudioEndpointVolume Endpoint()
+        {
+            string currentId;
+            IMMDevice device = DefaultDevice(out currentId);
+            if (device == null) return null;
+
+            // The default output device can change (headphones plugged in/out,
+            // Bluetooth connect/disconnect). Never keep the old endpoint: it
+            // would make the widget control a device that Windows no longer uses.
+            if (_endpoint != null && currentId != null && currentId == _deviceId)
+                return _endpoint;
+
+            try
+            {
+                if (_endpoint != null)
+                {
+                    try { Marshal.ReleaseComObject(_endpoint); } catch { }
+                    _endpoint = null;
+                    _deviceId = null;
+                }
                 Guid iid = typeof(IAudioEndpointVolume).GUID;
                 object obj;
                 if (device.Activate(ref iid, 23, IntPtr.Zero, out obj) != 0 || obj == null)
                     return null;
                 _endpoint = (IAudioEndpointVolume)obj;
+                _deviceId = currentId;
             }
             catch
             {
                 _endpoint = null;
+                _deviceId = null;
             }
             return _endpoint;
+        }
+
+        private static void DropEndpoint()
+        {
+            if (_endpoint != null)
+            {
+                try { Marshal.ReleaseComObject(_endpoint); } catch { }
+            }
+            _endpoint = null;
+            _deviceId = null;
         }
 
         internal static float? Volume()
@@ -70,7 +113,15 @@ namespace AudioMixer
             IAudioEndpointVolume ep = Endpoint();
             if (ep == null) return null;
             float value;
-            return ep.GetMasterVolumeLevelScalar(out value) == 0 ? (float?)value : null;
+            int hr = ep.GetMasterVolumeLevelScalar(out value);
+            if (hr != 0)
+            {
+                DropEndpoint();
+                ep = Endpoint();
+                if (ep == null) return null;
+                hr = ep.GetMasterVolumeLevelScalar(out value);
+            }
+            return hr == 0 ? (float?)value : null;
         }
 
         internal static bool? Muted()
@@ -78,7 +129,15 @@ namespace AudioMixer
             IAudioEndpointVolume ep = Endpoint();
             if (ep == null) return null;
             bool value;
-            return ep.GetMute(out value) == 0 ? (bool?)value : null;
+            int hr = ep.GetMute(out value);
+            if (hr != 0)
+            {
+                DropEndpoint();
+                ep = Endpoint();
+                if (ep == null) return null;
+                hr = ep.GetMute(out value);
+            }
+            return hr == 0 ? (bool?)value : null;
         }
 
         internal static int SetVolume(float value)
@@ -86,7 +145,15 @@ namespace AudioMixer
             IAudioEndpointVolume ep = Endpoint();
             if (ep == null) return 0;
             Guid context = Guid.Empty;
-            return ep.SetMasterVolumeLevelScalar(Math.Max(0f, Math.Min(1f, value)), ref context) == 0 ? 1 : 0;
+            int hr = ep.SetMasterVolumeLevelScalar(Math.Max(0f, Math.Min(1f, value)), ref context);
+            if (hr != 0)
+            {
+                DropEndpoint();
+                ep = Endpoint();
+                if (ep == null) return 0;
+                hr = ep.SetMasterVolumeLevelScalar(Math.Max(0f, Math.Min(1f, value)), ref context);
+            }
+            return hr == 0 ? 1 : 0;
         }
 
         internal static int SetMute(bool muted)
@@ -94,7 +161,15 @@ namespace AudioMixer
             IAudioEndpointVolume ep = Endpoint();
             if (ep == null) return 0;
             Guid context = Guid.Empty;
-            return ep.SetMute(muted, ref context) == 0 ? 1 : 0;
+            int hr = ep.SetMute(muted, ref context);
+            if (hr != 0)
+            {
+                DropEndpoint();
+                ep = Endpoint();
+                if (ep == null) return 0;
+                hr = ep.SetMute(muted, ref context);
+            }
+            return hr == 0 ? 1 : 0;
         }
     }
 

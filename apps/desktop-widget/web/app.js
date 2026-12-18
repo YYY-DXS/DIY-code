@@ -71,6 +71,16 @@
   var debugEl = document.getElementById('region-debug');
   var guidesEl = document.getElementById('guides');
   var modeNoteEl = document.getElementById('mode-note');
+  var gameLaunchEl = document.getElementById('game-launch');
+  var gameScrimEl = document.getElementById('game-scrim');
+  var gameModalEl = document.getElementById('game-modal');
+  var gameBoardEl = document.getElementById('game-board');
+  var gameOverlayEl = document.getElementById('game-overlay');
+  var gameScoreEl = document.getElementById('game-score');
+  var gameBestEl = document.getElementById('game-best');
+  var gameOverlayTitleEl = document.getElementById('game-overlay-title');
+  var gameOverlayTextEl = document.getElementById('game-overlay-text');
+  var gameContinueEl = document.getElementById('game-continue');
 
   // ------------------------------------------------------------------------
   // Small utilities
@@ -212,7 +222,9 @@
     play: '<path d="M8.6 5.6l9.9 6.4-9.9 6.4z" fill="currentColor" stroke="none"/>',
     pause: '<path d="M8.7 5.5v13M15.3 5.5v13"/>',
     prev: '<path d="M18.3 5.9l-8.9 6.1 8.9 6.1z" fill="currentColor" stroke="none"/><path d="M6.1 5.5v13"/>',
-    next: '<path d="M5.7 5.9l8.9 6.1-8.9 6.1z" fill="currentColor" stroke="none"/><path d="M17.9 5.5v13"/>'
+    next: '<path d="M5.7 5.9l8.9 6.1-8.9 6.1z" fill="currentColor" stroke="none"/><path d="M17.9 5.5v13"/>',
+    refresh: '<path d="M20.2 8.2A8.4 8.4 0 1 0 20.5 14"/><path d="M20.5 4.7v3.9h-3.9"/>',
+    grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>'
   };
 
   function ico(name, cls) {
@@ -280,6 +292,10 @@
 
   var pendingMaster = null;   // optimistic volume override until the next state
   var pendingMuted = null;
+  var refreshUI = {
+    pending: false, seq: 0, notice: '', tone: '',
+    timeout: null, noticeTimer: null
+  };
 
   function makeHist(base, amp, count) {
     var arr = [];
@@ -390,6 +406,16 @@
 
     var sc = num(src.scale);
     if (sc != null) out.scale = sc;
+    if (src.refresh && typeof src.refresh === 'object' && !Array.isArray(src.refresh)) {
+      out.refresh = {
+        running: !!src.refresh.running,
+        seq: num(src.refresh.seq) || 0,
+        started_at: num(src.refresh.started_at),
+        finished_at: num(src.refresh.finished_at),
+        ok: src.refresh.ok === true || src.refresh.ok === false ? src.refresh.ok : null,
+        message: String(src.refresh.message || '')
+      };
+    }
     return Object.keys(out).length ? out : null;
   }
 
@@ -401,6 +427,7 @@
       }
     });
     if (norm.battery !== undefined) state.battery = norm.battery;
+    if (norm.refresh) state.refresh = Object.assign({}, state.refresh || {}, norm.refresh);
     return true;
   }
 
@@ -447,11 +474,46 @@
     }
   }
 
+  function applyActionState(payload, data) {
+    if (!data || data.ok === false || !state || !state.volume) return;
+    var type = payload && payload.type;
+    if (type === 'volume_step' || type === 'volapp') {
+      var value = num(data.volume);
+      if (value == null) return;
+      if (data.target === 'app' && data.pid != null) {
+        var pid = Number(data.pid);
+        var rows = state.volume.sessions || [];
+        for (var i = 0; i < rows.length; i++) {
+          if (Number(rows[i].pid) === pid) rows[i].volume = clamp(value, 0, 1);
+        }
+      } else {
+        state.volume.master = clamp(value, 0, 1);
+        pendingMaster = state.volume.master;
+      }
+      renderIfChanged(true);
+      return;
+    }
+    if (type === 'volume_mute' && typeof data.muted === 'boolean') {
+      state.volume.muted = data.muted;
+      state.volume.masterMuted = data.muted;
+      pendingMuted = data.muted;
+      renderIfChanged(true);
+    }
+  }
+
   function postAction(payload) {
     // persistence/action endpoints only exist in bridge mode (http/https);
     // the static file:// demo deliberately has no network side effects
-    if (!httpBridge) return;
-    postJSON(API.action, payload);
+    if (!httpBridge) return null;
+    var request = postJSON(API.action, payload);
+    if (!request || typeof request.then !== 'function') return request;
+    request.then(function (response) {
+      if (!response || !response.ok) return null;
+      return response.json();
+    }).then(function (data) {
+      applyActionState(payload, data);
+    }).catch(function () { /* the next /state poll is authoritative */ });
+    return request;
   }
 
   function setConn(mode) {
@@ -462,6 +524,77 @@
     badgeTextEl.textContent = mode === 'stale'
       ? '连接中断 · 显示最后数据'
       : '演示数据 · 未连接 /state';
+  }
+
+  function clearRefreshTimers() {
+    if (refreshUI.timeout) clearTimeout(refreshUI.timeout);
+    if (refreshUI.noticeTimer) clearTimeout(refreshUI.noticeTimer);
+    refreshUI.timeout = null;
+    refreshUI.noticeTimer = null;
+  }
+
+  function finishBalanceRefresh(ok, message) {
+    if (!refreshUI.pending && refreshUI.notice) return;
+    clearRefreshTimers();
+    refreshUI.pending = false;
+    refreshUI.seq = 0;
+    refreshUI.notice = ok ? '已刷新' : '刷新失败';
+    refreshUI.tone = ok ? 'good' : 'bad';
+    if (!cards.balance) return;
+    renderCard('balance');
+    refreshUI.noticeTimer = setTimeout(function () {
+      refreshUI.notice = '';
+      refreshUI.tone = '';
+      refreshUI.noticeTimer = null;
+      if (cards.balance) renderCard('balance');
+    }, 3200);
+  }
+
+  function observeBalanceRefresh() {
+    if (!refreshUI.pending || usingMock) return;
+    var r = state && state.refresh;
+    if (!r || r.running) return;
+    if (refreshUI.seq && num(r.seq) >= refreshUI.seq) {
+      finishBalanceRefresh(r.ok === true, r.message);
+    }
+  }
+
+  function beginBalanceRefresh() {
+    if (refreshUI.pending) return;
+    clearRefreshTimers();
+    refreshUI.pending = true;
+    refreshUI.seq = 0;
+    refreshUI.notice = '';
+    refreshUI.tone = '';
+    if (cards.balance) renderCard('balance');
+
+    // The static review page has no bridge. Keep the button useful there by
+    // finishing with a local, honest "refreshed" acknowledgement.
+    if (usingMock) {
+      refreshUI.timeout = setTimeout(function () {
+        finishBalanceRefresh(true, '');
+      }, 680);
+      return;
+    }
+
+    var request = postJSON(API.action, { type: 'refresh', target: 'balance' });
+    if (!request || typeof request.then !== 'function') {
+      finishBalanceRefresh(false, '');
+      return;
+    }
+    refreshUI.timeout = setTimeout(function () {
+      if (refreshUI.pending) finishBalanceRefresh(false, '');
+    }, 15000);
+    request.then(function (response) {
+      if (!response || !response.ok) throw new Error('refresh request failed');
+      return response.json();
+    }).then(function (data) {
+      if (!data || data.ok === false) throw new Error((data && data.error) || 'refresh failed');
+      refreshUI.seq = num(data.seq) || 0;
+      observeBalanceRefresh();
+    }).catch(function () {
+      if (refreshUI.pending) finishBalanceRefresh(false, '');
+    });
   }
 
   function renderIfChanged(force) {
@@ -504,10 +637,13 @@
       if (norm) {
         fetchFails = 0;
         usingMock = false;
-        pendingMaster = null;
-        pendingMuted = null;
+        if (!pointerBusy) {
+          pendingMaster = null;
+          pendingMuted = null;
+        }
         mergeState(norm);
         syncMediaClock();
+        observeBalanceRefresh();
         setConn('live');
         if (norm.scale) considerStateScale(norm.scale);
         ensureLyrics();
@@ -523,7 +659,7 @@
         setConn(fetchFails >= 2 ? 'stale' : 'live');
       }
     }
-    stateTimer = setTimeout(pollState, 1000);
+    stateTimer = setTimeout(pollState, 700);
   }
 
   // ------------------------------------------------------------------------
@@ -544,22 +680,22 @@
       tileW: Math.max(1, Math.round(BASE_TILE_W * s)),
       tileH: Math.max(1, Math.round(BASE_TILE_H * s)),
       gap: Math.max(2, Math.round(BASE_GAP * s)),
-      radius: t(13, 10, 20),
-      radiusIn: t(9, 7, 14),
-      pad: t(10, 8, 18),
-      gapIn: t(4, 3, 7),
-      fsKicker: t(10, 9.5, 13),
-      fsLabel: t(9, 9, 12),
-      fsMicro: t(8, 8, 10.5),
-      fsBody: t(10, 9.5, 13),
-      fsValue: t(12, 11, 15),
-      fsValueLg: t(13, 11.5, 16),
-      fsHero: t(22, 20, 28),
-      fsHeroMd: t(24, 20, 30),
-      fsHeroLg: t(27, 21, 32),
-      fsHeroXl: t(28, 22, 34),
-      icon: t(14, 12, 20),
-      hit: Math.max(24, Math.round(44 * s)),
+      radius: t(18, 15, 24),
+      radiusIn: t(11, 9, 16),
+      pad: t(11.5, 10, 19),
+      gapIn: t(4, 3.5, 8),
+      fsKicker: t(10.5, 10, 13),
+      fsLabel: t(9.4, 9.2, 12),
+      fsMicro: t(8.2, 8.1, 10.5),
+      fsBody: t(10.5, 9.8, 13),
+      fsValue: t(12.2, 11.2, 15),
+      fsValueLg: t(13.2, 11.8, 16),
+      fsHero: t(22.5, 20.5, 28),
+      fsHeroMd: t(24, 21, 30),
+      fsHeroLg: t(27, 22, 32),
+      fsHeroXl: t(28, 23, 34),
+      icon: t(15.5, 13.5, 20),
+      hit: Math.max(26, Math.round(46 * s)),
       artW: t(40, 32, 52),
       artH: t(42, 34, 56)
     };
@@ -1200,12 +1336,22 @@
       '<span class="pill ' + (delta >= 0 ? '' : 'warn') + '">24h ' +
       (delta >= 0 ? '+' : '−') + Math.abs(delta).toFixed(2) + '</span>';
     var updated = b.balance_updated ? b.balance_updated + ' 更新' : '—';
-    var head = headHTML('wallet', 'DeepSeek', '<span class="mono">' +
-      esc(b.balance_currency || 'CNY') + '</span>');
+    var refreshing = refreshUI.pending;
+    var refreshButton = '<button class="icon-btn sm refresh-btn' + (refreshing ? ' refreshing' : '') +
+      '" data-act="balance-refresh" aria-label="' + (refreshing ? '正在刷新余额' : '立即刷新余额') +
+      '" aria-busy="' + (refreshing ? 'true' : 'false') + '" title="' +
+      (refreshing ? '正在刷新余额' : '立即刷新余额') + '"' +
+      (refreshing ? ' disabled' : '') + '>' + ico('refresh') + '</button>';
+    var head = headHTML('wallet', '余额', '<span class="balance-tools"><span class="mono currency">' +
+      esc(b.balance_currency || 'CNY') + '</span>' + refreshButton + '</span>');
     var hero = '<div class="hero-row"><span class="hero">' + esc(money) + '</span></div>';
+    var note = refreshing ? '正在刷新…' : refreshUI.notice;
+    var noteClass = refreshing ? 'accent' : (refreshUI.tone || 'accent');
+    var footRight = '<span class="right mono refresh-note ' + noteClass + '">' +
+      esc(note || updated) + '</span>';
     var foot = '<div class="foot"><span class="status ' + (avail ? 'live' : '') + '">' +
       dotHTML(avail ? 'good' : 'warn') + (avail ? '可用' : '不可用') +
-      '</span><span class="right mono">' + esc(updated) + '</span></div>';
+      '</span>' + footRight + '</div>';
     var top = '<div class="row"><span class="rlabel">充值</span><span class="rval">' +
       esc(fmtMoney(b.balance_topped, b.balance_currency)) + '</span></div>';
     var granted = '<div class="row"><span class="rlabel">赠送</span><span class="rval">' +
@@ -1773,6 +1919,222 @@
   }
 
   // ------------------------------------------------------------------------
+  // Built-in 2048
+  // ------------------------------------------------------------------------
+  var GAME_SIZE = 4;
+  var GAME_BEST_KEY = 'lumen.widget.2048.best';
+  var gameOpen = false;
+  var gameSwipe = null;
+  var gameState = {
+    board: new Array(16).fill(0), score: 0, best: 0,
+    won: false, over: false, claimed2048: false,
+    newIndex: -1, mergedIndices: [], initialized: false
+  };
+
+  function gameLoadBest() {
+    try {
+      var raw = localStorage.getItem(GAME_BEST_KEY);
+      var n = num(raw);
+      return n == null ? 0 : Math.max(0, Math.round(n));
+    } catch (e) { return 0; }
+  }
+
+  function gameSaveBest() {
+    try { localStorage.setItem(GAME_BEST_KEY, String(gameState.best)); } catch (e) { /* ignore */ }
+  }
+
+  function gameEmptyBoard() {
+    var out = [];
+    for (var i = 0; i < GAME_SIZE * GAME_SIZE; i++) out.push(0);
+    return out;
+  }
+
+  function gameAddRandomTile() {
+    var empty = [];
+    for (var i = 0; i < gameState.board.length; i++) {
+      if (!gameState.board[i]) empty.push(i);
+    }
+    if (!empty.length) return false;
+    var index = empty[Math.floor(Math.random() * empty.length)];
+    gameState.board[index] = Math.random() < 0.9 ? 2 : 4;
+    gameState.newIndex = index;
+    return true;
+  }
+
+  function gameCanMove() {
+    for (var i = 0; i < gameState.board.length; i++) {
+      if (!gameState.board[i]) return true;
+      var r = Math.floor(i / GAME_SIZE), c = i % GAME_SIZE;
+      if (c < GAME_SIZE - 1 && gameState.board[i] === gameState.board[i + 1]) return true;
+      if (r < GAME_SIZE - 1 && gameState.board[i] === gameState.board[i + GAME_SIZE]) return true;
+    }
+    return false;
+  }
+
+  function gameCollapse(line) {
+    var values = line.filter(function (v) { return v !== 0; });
+    var out = [];
+    var merged = [];
+    var gained = 0;
+    for (var i = 0; i < values.length; i++) {
+      if (i + 1 < values.length && values[i] === values[i + 1]) {
+        var next = values[i] * 2;
+        merged.push(out.length);
+        out.push(next);
+        gained += next;
+        i++;
+      } else {
+        out.push(values[i]);
+      }
+    }
+    while (out.length < GAME_SIZE) out.push(0);
+    return { values: out, merged: merged, gained: gained };
+  }
+
+  function gameMove(direction) {
+    if (!gameState.initialized || !gameOpen || gameState.won || gameState.over) return false;
+    var old = gameState.board.slice();
+    var next = gameEmptyBoard();
+    var gained = 0;
+    var mergedIndices = [];
+    for (var lineNo = 0; lineNo < GAME_SIZE; lineNo++) {
+      var positions = [];
+      var values = [];
+      for (var step = 0; step < GAME_SIZE; step++) {
+        var r, c;
+        if (direction === 'left') { r = lineNo; c = step; }
+        else if (direction === 'right') { r = lineNo; c = GAME_SIZE - 1 - step; }
+        else if (direction === 'up') { r = step; c = lineNo; }
+        else { r = GAME_SIZE - 1 - step; c = lineNo; }
+        var pos = r * GAME_SIZE + c;
+        positions.push(pos);
+        values.push(old[pos]);
+      }
+      var folded = gameCollapse(values);
+      gained += folded.gained;
+      for (var k = 0; k < GAME_SIZE; k++) next[positions[k]] = folded.values[k];
+      folded.merged.forEach(function (slot) { mergedIndices.push(positions[slot]); });
+    }
+    var changed = false;
+    for (var i = 0; i < next.length; i++) {
+      if (next[i] !== old[i]) { changed = true; break; }
+    }
+    if (!changed) return false;
+
+    gameState.board = next;
+    gameState.score += gained;
+    gameState.mergedIndices = mergedIndices;
+    gameState.newIndex = -1;
+    gameAddRandomTile();
+    if (!gameState.claimed2048 && gameState.board.some(function (v) { return v >= 2048; })) {
+      gameState.claimed2048 = true;
+      gameState.won = true;
+    }
+    if (!gameCanMove()) gameState.over = true;
+    if (gameState.score > gameState.best) {
+      gameState.best = gameState.score;
+      gameSaveBest();
+    }
+    gameRender();
+    return true;
+  }
+
+  function gameOverlayTitle(text) {
+    if (gameOverlayTitleEl) gameOverlayTitleEl.textContent = text;
+  }
+
+  function gameOverlayText(text) {
+    if (gameOverlayTextEl) gameOverlayTextEl.textContent = text;
+  }
+
+  function gameRender() {
+    if (!gameBoardEl) return;
+    gameBoardEl.innerHTML = gameState.board.map(function (value, index) {
+      if (!value) return '<div class="g-cell" role="gridcell" aria-label="空"></div>';
+      var cls = value > 2048 ? 'tile-super' : ('tile-' + value);
+      if (index === gameState.newIndex) cls += ' is-new';
+      if (gameState.mergedIndices.indexOf(index) >= 0) cls += ' is-merged';
+      return '<div class="g-tile ' + cls + '" role="gridcell" aria-label="' + value + '">' +
+        '<span>' + value + '</span></div>';
+    }).join('');
+    if (gameScoreEl) gameScoreEl.textContent = String(gameState.score);
+    if (gameBestEl) gameBestEl.textContent = String(gameState.best);
+    if (gameOverlayEl) {
+      gameOverlayEl.hidden = !(gameState.won || gameState.over);
+      if (gameState.won) {
+        gameOverlayTitle('2048，合成了');
+        gameOverlayText('很漂亮。要继续向更高的数字出发吗？');
+      } else if (gameState.over) {
+        gameOverlayTitle('这一局到这里');
+        gameOverlayText('没有可以移动的方向了，换个节奏再来一局。');
+      }
+      if (gameContinueEl) gameContinueEl.hidden = !gameState.won;
+    }
+  }
+
+  function gameNew() {
+    gameState.board = gameEmptyBoard();
+    gameState.score = 0;
+    gameState.won = false;
+    gameState.over = false;
+    gameState.claimed2048 = false;
+    gameState.newIndex = -1;
+    gameState.mergedIndices = [];
+    gameState.best = Math.max(gameState.best || 0, gameLoadBest());
+    gameState.initialized = true;
+    gameAddRandomTile();
+    gameAddRandomTile();
+    gameRender();
+  }
+
+  function gameContinue() {
+    if (!gameState.won) return;
+    gameState.won = false;
+    if (!gameCanMove()) gameState.over = true;
+    gameRender();
+  }
+
+  function openGame() {
+    if (gameOpen) return;
+    if (panelOpen) closePanel();
+    if (!gameState.initialized) gameNew();
+    gameOpen = true;
+    if (gameLaunchEl) gameLaunchEl.hidden = true;
+    if (gameScrimEl) gameScrimEl.hidden = false;
+    if (gameModalEl) {
+      gameModalEl.hidden = false;
+      gameModalEl.classList.remove('anim');
+      void gameModalEl.offsetWidth;
+      gameModalEl.classList.add('anim');
+    }
+    gameRender();
+    postRegion('full', true);
+    setTimeout(function () {
+      if (!gameOpen || !gameModalEl) return;
+      var focusTarget = gameModalEl.querySelector('.game-close');
+      if (focusTarget) {
+        try { focusTarget.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      }
+    }, 40);
+  }
+
+  function closeGame() {
+    if (!gameOpen) return;
+    gameOpen = false;
+    gameSwipe = null;
+    if (gameScrimEl) gameScrimEl.hidden = true;
+    if (gameModalEl) {
+      gameModalEl.hidden = true;
+      gameModalEl.classList.remove('anim');
+    }
+    if (gameLaunchEl) gameLaunchEl.hidden = false;
+    postRegion('cards', true);
+    if (gameLaunchEl) {
+      try { gameLaunchEl.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  // ------------------------------------------------------------------------
   // Add / hide panel
   // ------------------------------------------------------------------------
   var panelOpen = false;
@@ -1806,6 +2168,7 @@
 
   function openPanel() {
     if (panelOpen) return;
+    if (gameOpen) closeGame();
     panelOpen = true;
     renderPanel();
     panelEl.hidden = false;
@@ -1972,6 +2335,21 @@
         w: Math.round(pr.width), h: Math.round(pr.height)
       });
     }
+    if (gameOpen && gameModalEl && !gameModalEl.hidden) {
+      var gr = gameModalEl.getBoundingClientRect();
+      regions.push({
+        id: 'game', kind: 'game',
+        x: Math.round(gr.left), y: Math.round(gr.top),
+        w: Math.round(gr.width), h: Math.round(gr.height)
+      });
+    } else if (gameLaunchEl && !gameLaunchEl.hidden) {
+      var lr = gameLaunchEl.getBoundingClientRect();
+      regions.push({
+        id: 'game-launch', kind: 'action',
+        x: Math.round(lr.left), y: Math.round(lr.top),
+        w: Math.round(lr.width), h: Math.round(lr.height)
+      });
+    }
     return regions;
   }
 
@@ -1984,6 +2362,7 @@
   }
 
   function postRegion(mode, force) {
+    if (panelOpen || gameOpen) mode = 'full';
     var regions = collectRegions();
     var msg = {
       type: 'region',
@@ -2452,6 +2831,24 @@
     if (!btn) return;
     var act = btn.dataset.act;
     switch (act) {
+      case 'balance-refresh':
+        beginBalanceRefresh();
+        break;
+      case 'game-open':
+        openGame();
+        break;
+      case 'game-close':
+        closeGame();
+        break;
+      case 'game-new':
+        gameNew();
+        break;
+      case 'game-continue':
+        gameContinue();
+        break;
+      case 'game-move':
+        gameMove(btn.dataset.dir);
+        break;
       case 'panel-open':
         openPanel();
         break;
@@ -2527,6 +2924,25 @@
   }
 
   function onKeyDown(e) {
+    if (gameOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeGame();
+        return;
+      }
+      if (!e.altKey && !e.ctrlKey && !e.metaKey) {
+        var key = String(e.key || '').toLowerCase();
+        var dir = key === 'arrowup' || key === 'w' ? 'up'
+          : key === 'arrowdown' || key === 's' ? 'down'
+          : key === 'arrowleft' || key === 'a' ? 'left'
+          : key === 'arrowright' || key === 'd' ? 'right' : '';
+        if (dir) {
+          e.preventDefault();
+          gameMove(dir);
+          return;
+        }
+      }
+    }
     if (e.key === 'Escape' && panelOpen) {
       e.preventDefault();
       closePanel();
@@ -2582,6 +2998,30 @@
       e.preventDefault();
       closePanel();
     });
+    if (gameScrimEl) {
+      gameScrimEl.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        closeGame();
+      });
+    }
+    if (gameBoardEl) {
+      gameBoardEl.addEventListener('pointerdown', function (e) {
+        if (e.button != null && e.button !== 0) return;
+        gameSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        try { gameBoardEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      });
+      gameBoardEl.addEventListener('pointerup', function (e) {
+        if (!gameSwipe || gameSwipe.id !== e.pointerId) return;
+        var dx = e.clientX - gameSwipe.x;
+        var dy = e.clientY - gameSwipe.y;
+        gameSwipe = null;
+        try { gameBoardEl.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+        gameMove(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left')
+          : (dy > 0 ? 'down' : 'up'));
+      });
+      gameBoardEl.addEventListener('pointercancel', function () { gameSwipe = null; });
+    }
 
     document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
@@ -2640,6 +3080,7 @@
             pendingMaster = null;
             pendingMuted = null;
             mergeState(norm);
+            observeBalanceRefresh();
             setConn('live');
             renderIfChanged(true);
           }
@@ -2667,7 +3108,7 @@
       getRegions: function () {
         return {
           type: 'region',
-          mode: panelOpen ? 'full' : 'cards',
+          mode: (panelOpen || gameOpen) ? 'full' : 'cards',
           scale: round3(scale),
           viewport: { w: innerWidth, h: innerHeight },
           regions: collectRegions()
@@ -2677,8 +3118,32 @@
       conn: function () { return connMode; },
       openPanel: openPanel,
       closePanel: closePanel,
+      openGame: openGame,
+      closeGame: closeGame,
+      gameNew: gameNew,
+      gameMove: gameMove,
+      refreshBalance: beginBalanceRefresh,
+      getGameState: function () {
+        return {
+          open: gameOpen, board: gameState.board.slice(), score: gameState.score,
+          best: gameState.best, won: gameState.won, over: gameState.over
+        };
+      },
+      setGameForTest: function (board) {
+        if (!Array.isArray(board) || board.length !== GAME_SIZE * GAME_SIZE) return false;
+        gameState.board = board.map(function (v) { return Math.max(0, Math.floor(num(v) || 0)); });
+        gameState.score = 0;
+        gameState.won = false;
+        gameState.over = false;
+        gameState.claimed2048 = false;
+        gameState.newIndex = -1;
+        gameState.mergedIndices = [];
+        gameState.initialized = true;
+        gameRender();
+        return true;
+      },
       postRegion: function (mode, force) {
-        postRegion(mode || (panelOpen ? 'full' : 'cards'), force !== false);
+        postRegion(mode || ((panelOpen || gameOpen) ? 'full' : 'cards'), force !== false);
       },
       toggleCard: toggleCard,
       cycleSpan: cycleSpan,
@@ -2803,6 +3268,7 @@
     if (queryMode && queryMode !== sizeMode) setSizeMode(queryMode);
     renderPanel();
     renderAll();
+    gameNew();
     setConn('demo');
 
     installEvents();

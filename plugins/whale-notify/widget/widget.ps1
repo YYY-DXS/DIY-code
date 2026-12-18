@@ -419,7 +419,7 @@ function Poll-State {
 $config = Read-Config
 $area = [System.Windows.SystemParameters]::WorkArea
 $defaultLeft = $area.Right - 240
-$defaultTop = $area.Bottom - 320
+$defaultTop = $area.Bottom - 500
 $window.Left = $defaultLeft
 $window.Top = $defaultTop
 if ($config -ne $null -and $config.left -ne $null -and $config.top -ne $null) {

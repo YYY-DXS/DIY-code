@@ -1296,7 +1296,7 @@ class ExtraHub:
             except Exception as exc:
                 W.log(f"[volume] {exc!r}")
                 self._stop_volume_bridge()
-            self._stop.wait(2)
+            self._stop.wait(0.7)
 
     def _ensure_volume_bridge(self):
         if self.volume_proc and self.volume_proc.poll() is None:
