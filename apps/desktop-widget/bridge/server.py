@@ -53,6 +53,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from sim_service import SimService, unavailable_snapshot as sim_unavailable_snapshot
+
 # ---------------------------------------------------------------------------
 # 常量 / 路径
 # ---------------------------------------------------------------------------
@@ -82,7 +84,10 @@ DEFAULT_WEB_SCALE = 0.55
 MAX_BODY_BYTES = 256 * 1024
 
 #: 前端的七张卡片（和 cards.py 的 CARD_ORDER / TILE_SPANS 对齐）
-CARD_KEYS = ("weather", "balance", "system", "volume", "music", "battery", "calendar")
+CARD_KEYS = (
+    "weather", "balance", "system", "volume", "music", "battery", "calendar",
+    "sim", "mobile",
+)
 
 #: cards.py 导入失败时的兜底 span（1 = 1 格宽，2 = 2 格宽）
 DEFAULT_SPANS = {
@@ -93,6 +98,8 @@ DEFAULT_SPANS = {
     "music": [2, 1],
     "battery": [1, 1],
     "calendar": [1, 1],
+    "sim": [1, 1],
+    "mobile": [1, 1],
 }
 
 #: 扩展名 -> Content-Type（Windows 的 mimetypes 注册表偶发把 .js 认成 text/plain）
@@ -595,6 +602,7 @@ class Bridge:
         self.hub = None               # widget.DataHub
         self.sys = None               # widget.SysStats
         self.extra = None             # cards.ExtraHub
+        self.sim = None               # bridge.sim_service.SimService
         self.fake_app = None
 
         self.upstream_error: str | None = None
@@ -651,6 +659,10 @@ class Bridge:
             self.extra = C.ExtraHub(self.fake_app)
             self.extra.start(lambda: None)
 
+            # SIM：ZTE USB 网关的本机管理页 + 运营商短信查询。
+            self.sim = SimService(self.cfg, logger=log)
+            self.sim.start()
+
             self._default_spans = self._read_default_spans()
             log(f"数据层就绪：{self.widget_dir}")
         except Exception as exc:
@@ -699,6 +711,11 @@ class Bridge:
     def shutdown(self) -> None:
         """停采样线程、关 AudioBridge 子进程。进程被强杀时子进程会因 stdin EOF 自行退出。"""
         self._stop.set()
+        if self.sim is not None:
+            try:
+                self.sim.close()
+            except Exception:
+                pass
         extra = self.extra
         if extra is not None:
             for attr in ("_stop",):
@@ -938,6 +955,10 @@ class Bridge:
         hub = self._hub_snapshot()
         sys_snapshot = self._sys_snapshot()
         volume_raw, media_raw, battery_raw, calendar_raw = self._extra_snapshot()
+        sim_snapshot = (
+            self.sim.snapshot() if self.sim is not None
+            else sim_unavailable_snapshot("数据层未加载")
+        )
         return {
             "ok": self.upstream_error is None,
             "schema": STATE_SCHEMA,
@@ -953,6 +974,7 @@ class Bridge:
             "media": self._snapshot_media(media_raw),
             "battery": self._snapshot_battery(battery_raw),
             "calendar": self._snapshot_calendar(calendar_raw),
+            "sim": sim_snapshot,
             "refresh": {
                 "running": bool(self._refresh_running),
                 "seq": int(self._refresh_seq),
@@ -992,11 +1014,13 @@ class Bridge:
                 "sys_stats": self.sys is not None,
                 "extra_hub": self.extra is not None,
                 "sampler_alive": sampler_alive,
+                "sim_monitor_alive": bool(self.sim and self.sim.alive()),
             },
             "features": {
                 "volume_bridge": volume.get("master") is not None,
                 "winrt_media": self.winrt_ok,
                 "sys_sampler": sampler_alive,
+                "sim_monitor": bool(self.sim and self.sim.alive()),
             },
             "web": {
                 "dir": self.web_dir,
@@ -1187,6 +1211,16 @@ class Bridge:
             return self._fail(action, f"刷新线程启动失败：{exc!r}")
         return self._ok(action, started=True, seq=seq)
 
+    def _do_sim_refresh(self, action: str = "sim_refresh") -> dict:
+        service = self.sim
+        if service is None:
+            return self._fail(action, "SIM 查询服务未加载")
+        result = service.query_async()
+        if not result.get("ok"):
+            return self._fail(action, str(result.get("error") or "SIM 查询启动失败"))
+        extra = {key: value for key, value in result.items() if key != "ok"}
+        return self._ok(action, **extra)
+
     def perform_action(self, data) -> tuple[int, dict]:
         """POST /action 的核心。返回 (HTTP 状态码, JSON 体)。"""
         if not isinstance(data, dict):
@@ -1197,7 +1231,9 @@ class Bridge:
         if not action:
             return 400, {"ok": False, "error": "缺少 action 字段",
                          "known": sorted({"volume_step", "volume_mute", "volapp", "refresh",
+                                          "sim_refresh",
                                           *MEDIA_ACTION_MAP})}
+        target = str(data.get("target") or "").strip().lower().replace("-", "_")
         try:
             if action in ("volume_step", "volume"):
                 return 200, self._do_volume_step(data)
@@ -1209,7 +1245,11 @@ class Bridge:
                 return 200, self._do_media_action(data, action)
             if action in MEDIA_ACTION_MAP:
                 return 200, self._do_media_action(data, action, raw_value=action)
+            if action in ("sim_refresh", "sim_query", "carrier_query"):
+                return 200, self._do_sim_refresh(action)
             if action in ("refresh", "reload", "refresh_data"):
+                if target in ("sim", "mobile", "carrier", "phone"):
+                    return 200, self._do_sim_refresh(action)
                 return 200, self._do_refresh(action)
             if action in ("quit", "exit", "shutdown"):
                 try:
@@ -1224,6 +1264,7 @@ class Bridge:
                 return 200, self._ok(action, note="WebView2 host shutdown requested")
             return 400, {"ok": False, "error": f"未知 action：{action}",
                          "known": sorted({"volume_step", "volume_mute", "volapp", "refresh",
+                                          "sim_refresh",
                                           *MEDIA_ACTION_MAP})}
         except Exception as exc:
             log(f"/action {action} 异常：{exc!r}")

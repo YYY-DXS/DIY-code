@@ -2458,3 +2458,101 @@ svg { display: block; flex: none; }
   .game-modal.anim { animation: none; }
   .refresh-btn.refreshing svg { animation-duration: 1.3s; }
 }
+
+/* ==========================================================================
+   v10 · SIM / 运营商
+   Two compact cards share the same paper surface. SIM keeps a tide-blue wash;
+   the carrier bill uses a warm copper wash so it never reads as DeepSeek credit.
+   ========================================================================== */
+.card[data-key="sim"]    { --card-accent: #398d97; --card-wash: rgba(126, 191, 203, 0.30); }
+.card[data-key="mobile"] { --card-accent: #b87848; --card-wash: rgba(228, 164, 112, 0.29); }
+
+.card[data-key="sim"] .hero:not(.dim) { color: #23747d; }
+.card[data-key="mobile"] .hero:not(.dim) { color: #996035; }
+
+.sim-hero-row {
+  align-items: baseline;
+  gap: 3px;
+}
+.sim-hero {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.045em;
+}
+.sim-unit {
+  font-size: calc(var(--fs-body) * 1.05);
+  font-weight: 650;
+  color: var(--text-2);
+}
+.sim-sub,
+.mobile-sub {
+  line-height: 1.15;
+}
+.sim-top .bar { margin-top: 1px; }
+.sim-foot { gap: 4px; }
+.sim-carrier { gap: 3px; min-width: 0; }
+.sim-carrier > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sim-empty { line-height: 1.25; }
+
+.signal-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  width: 18px;
+  height: 11px;
+  flex: none;
+}
+.signal-bars i {
+  display: block;
+  width: 2px;
+  border-radius: 1px;
+  background: rgba(48, 63, 70, 0.15);
+}
+.signal-bars i:nth-child(1) { height: 3px; }
+.signal-bars i:nth-child(2) { height: 5px; }
+.signal-bars i:nth-child(3) { height: 7px; }
+.signal-bars i:nth-child(4) { height: 9px; }
+.signal-bars i:nth-child(5) { height: 11px; }
+.signal-bars i.on { background: var(--card-accent); }
+.sim-carrier.warn .signal-bars i.on { background: var(--warn); }
+
+.sim-wide {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+}
+.sim-left {
+  width: 108px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sim-wide-rows {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  border-left: 1px solid var(--divider);
+  padding-left: 12px;
+}
+.sim-lower {
+  margin-top: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.card[data-key="mobile"] .refresh-btn:hover {
+  color: var(--card-accent);
+  background: var(--card-wash);
+}
+.mobile-top .mobile-sub.warn { color: var(--warn); }

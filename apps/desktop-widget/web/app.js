@@ -24,7 +24,10 @@
   // ------------------------------------------------------------------------
   // Constants
   // ------------------------------------------------------------------------
-  var CARD_KEYS = ['weather', 'balance', 'system', 'volume', 'music', 'battery', 'calendar'];
+  var CARD_KEYS = [
+    'weather', 'balance', 'system', 'volume', 'music', 'battery', 'calendar',
+    'sim', 'mobile'
+  ];
 
   var CARD_META = {
     weather:  { title: '天气',        desc: '温度、天气、空气质量',           icon: 'sun' },
@@ -33,18 +36,20 @@
     volume:   { title: '音量混音器',   desc: '主音量 + 每个应用单独调音量',    icon: 'speaker' },
     music:    { title: '音乐播放器',   desc: '标题、歌手、播放状态与控制',     icon: 'music' },
     battery:  { title: '蓝牙电量',     desc: 'BLE / Windows 可读设备',        icon: 'battery' },
-    calendar: { title: '日历',         desc: 'ICS 订阅或本地 .ics',           icon: 'calendar' }
+    calendar: { title: '日历',         desc: 'ICS 订阅或本地 .ics',           icon: 'calendar' },
+    sim:      { title: 'SIM 流量',     desc: '运营商、信号、套餐余量与本月统计', icon: 'signal' },
+    mobile:   { title: '话费余额',     desc: '运营商余额、本月消费与短信查询',   icon: 'phone' }
   };
 
-  /* Default layout = the design board: 6 columns x 2 rows, one empty cell
-     (occupied by the "add" tile). Cards are laid out right-aligned. */
+  /* Default layout = the design board: 6 columns x 3 rows. Older saved layouts
+     keep their original cards and receive the two SIM cards in the spare row. */
   var DEFAULT_SPANS = {
     weather: [1, 2], balance: [1, 1], system: [1, 2], volume: [1, 2],
-    music: [2, 1], battery: [1, 1], calendar: [1, 1]
+    music: [2, 1], battery: [1, 1], calendar: [1, 1], sim: [1, 1], mobile: [1, 1]
   };
   var GRID_POS = {
     weather: [0, 0], balance: [1, 0], system: [2, 0], volume: [3, 0],
-    music: [4, 0], battery: [1, 1], calendar: [4, 1]
+    music: [4, 0], battery: [1, 1], calendar: [4, 1], sim: [4, 2], mobile: [5, 2]
   };
   var ADD_GRID = [5, 1];
 
@@ -129,6 +134,28 @@
     else if (v >= 10) text = v.toFixed(1);
     else text = v.toFixed(2);
     return text.indexOf('.') >= 0 ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
+  }
+
+  function fmtTraffic(value) {
+    var v = num(value);
+    if (v == null) return '—';
+    if (Math.abs(v) >= 1000) return v.toFixed(0);
+    if (Math.abs(v) >= 10) return v.toFixed(2);
+    return v.toFixed(2);
+  }
+
+  function fmtRate(bytes) {
+    var v = num(bytes) || 0;
+    if (v >= 1048576) return (v / 1048576).toFixed(1) + ' MB/s';
+    if (v >= 1024) return Math.round(v / 1024) + ' KB/s';
+    return Math.round(v) + ' B/s';
+  }
+
+  function signalHTML(bars, max) {
+    var count = clamp(Math.round(num(bars) || 0), 0, 5);
+    var out = '<span class="signal-bars" aria-label="信号 ' + count + '/5 格">';
+    for (var i = 1; i <= 5; i++) out += '<i class="' + (i <= count ? 'on' : '') + '"></i>';
+    return out + '</span>';
   }
 
   function barPct(value) {
@@ -224,7 +251,9 @@
     prev: '<path d="M18.3 5.9l-8.9 6.1 8.9 6.1z" fill="currentColor" stroke="none"/><path d="M6.1 5.5v13"/>',
     next: '<path d="M5.7 5.9l8.9 6.1-8.9 6.1z" fill="currentColor" stroke="none"/><path d="M17.9 5.5v13"/>',
     refresh: '<path d="M20.2 8.2A8.4 8.4 0 1 0 20.5 14"/><path d="M20.5 4.7v3.9h-3.9"/>',
-    grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>'
+    grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
+    signal: '<path d="M4.2 18.8v-3.1M9.4 18.8v-6.2M14.6 18.8V9.5M19.8 18.8V5.2"/>',
+    phone: '<rect x="6.2" y="2.8" width="11.6" height="18.4" rx="2.7"/><path d="M9.6 5.4h4.8M10.7 18h2.6"/><path d="M9.2 10.2c1.8 2.7 3.7 4.5 6.2 5.8" opacity=".55"/>'
   };
 
   function ico(name, cls) {
@@ -296,6 +325,10 @@
     pending: false, seq: 0, notice: '', tone: '',
     timeout: null, noticeTimer: null
   };
+  var simQueryUI = {
+    pending: false, seq: 0, notice: '', tone: '',
+    timeout: null, noticeTimer: null
+  };
 
   function makeHist(base, amp, count) {
     var arr = [];
@@ -319,6 +352,19 @@
         balance_updated: '09:24', balance_available: true,
         balance_granted: 12, balance_topped: 2.51, balance_note: '读取中…',
         balance_ok: true, balance_interval: 5
+      },
+      sim: {
+        enabled: true, available: true, connected: true,
+        carrier: 'China Telecom', carrier_label: '中国电信', network_type: 'LTE',
+        sub_network_type: 'FDD_LTE', signal_bars: 5, signal_max: 5, rsrp: -95,
+        monthly_rx_bytes: 4079665331, monthly_tx_bytes: 3215694228,
+        monthly_used_gb: 6.8, session_seconds: 13993,
+        download_bps: 137845, upload_bps: 81430,
+        plan_total_gb: 110, plan_remaining_gb: 84.35, plan_used_gb: 25.65,
+        plan_remaining_percent: 76.7, balance_amount: 8.31, monthly_spend: 63.71,
+        balance_updated: '15:00', plan_updated: '15:00',
+        updated_at: fmtHM(now) + ':20', stale: false, error: '',
+        query: { running: false, seq: 0, ok: null, message: '' }
       },
       system: {
         cpu: 93, mem_pct: 89, disk_pct: 77,
@@ -365,7 +411,8 @@
       'disk_total_gb', 'disk_name', 'cpu_history', 'mem_history', 'disk_history'],
     volume: ['device', 'master', 'muted', 'masterMuted', 'sessions'],
     media: ['title', 'artist', 'album', 'status', 'position', 'duration', 'app', 'lyric', 'error'],
-    calendar: ['today', 'events', 'error', 'name']
+    calendar: ['today', 'events', 'error', 'name'],
+    sim: []
   };
 
   /* Accepts both a nested document ({weather:{...}, volume:{...}, ...}) and the
@@ -421,7 +468,7 @@
 
   function mergeState(norm) {
     if (!norm) return false;
-    ['weather', 'balance', 'system', 'volume', 'media', 'calendar'].forEach(function (name) {
+    ['weather', 'balance', 'system', 'volume', 'media', 'calendar', 'sim'].forEach(function (name) {
       if (norm[name] && typeof norm[name] === 'object') {
         state[name] = Object.assign({}, state[name] || {}, norm[name]);
       }
@@ -597,6 +644,105 @@
     });
   }
 
+  function clearSimQueryTimers() {
+    if (simQueryUI.timeout) clearTimeout(simQueryUI.timeout);
+    if (simQueryUI.noticeTimer) clearTimeout(simQueryUI.noticeTimer);
+    simQueryUI.timeout = null;
+    simQueryUI.noticeTimer = null;
+  }
+
+  function renderSimCards() {
+    if (cards.sim) renderCard('sim');
+    if (cards.mobile) renderCard('mobile');
+  }
+
+  function finishSimQuery(ok, detail, notice) {
+    if (!simQueryUI.pending && simQueryUI.notice) return;
+    clearSimQueryTimers();
+    simQueryUI.pending = false;
+    simQueryUI.seq = 0;
+    simQueryUI.notice = notice || (ok ? '已更新' : '查询失败');
+    simQueryUI.tone = ok ? 'good' : 'bad';
+    simQueryUI.detail = detail || '';
+    renderSimCards();
+    simQueryUI.noticeTimer = setTimeout(function () {
+      simQueryUI.notice = '';
+      simQueryUI.tone = '';
+      simQueryUI.detail = '';
+      simQueryUI.noticeTimer = null;
+      renderSimCards();
+    }, 4200);
+  }
+
+  function observeSimQuery() {
+    var q = state && state.sim && state.sim.query;
+    if (!q) return;
+    if (q.running) {
+      if (!simQueryUI.pending) {
+        simQueryUI.pending = true;
+        simQueryUI.seq = num(q.seq) || 0;
+        simQueryUI.notice = '';
+        simQueryUI.tone = '';
+        renderSimCards();
+      }
+      return;
+    }
+    if (simQueryUI.pending && num(q.seq) && num(q.seq) >= (simQueryUI.seq || 0)) {
+      finishSimQuery(q.ok === true, q.message || '', q.ok === true ? '已更新' : '查询失败');
+    }
+  }
+
+  function beginSimQuery() {
+    if (simQueryUI.pending) return;
+    var current = state && state.sim;
+    if (current && current.query && current.query.running) {
+      observeSimQuery();
+      return;
+    }
+    clearSimQueryTimers();
+    simQueryUI.pending = true;
+    simQueryUI.seq = 0;
+    simQueryUI.notice = '';
+    simQueryUI.tone = '';
+    simQueryUI.detail = '';
+    renderSimCards();
+
+    if (usingMock) {
+      simQueryUI.timeout = setTimeout(function () {
+        finishSimQuery(true, '', '已更新');
+      }, 720);
+      return;
+    }
+
+    var request = postJSON(API.action, { type: 'sim_refresh' });
+    if (!request || typeof request.then !== 'function') {
+      finishSimQuery(false, '本地桥接不可用', '查询失败');
+      return;
+    }
+    simQueryUI.timeout = setTimeout(function () {
+      if (simQueryUI.pending) finishSimQuery(false, '运营商回复超时', '查询失败');
+    }, 70000);
+    request.then(function (response) {
+      return response && response.json ? response.json() : null;
+    }).then(function (data) {
+      if (!data || data.ok === false) throw new Error((data && data.error) || '查询启动失败');
+      simQueryUI.seq = num(data.seq) || 0;
+      if (data.started === false) {
+        if (data.already_running) {
+          observeSimQuery();
+          return;
+        }
+        finishSimQuery(true, data.message || '', '稍后再查');
+        return;
+      }
+      observeSimQuery();
+    }).catch(function (error) {
+      if (simQueryUI.pending) {
+        finishSimQuery(false, error && error.message ? error.message : '', '查询失败');
+      }
+    });
+  }
+
   function renderIfChanged(force) {
     var sig = JSON.stringify(state);
     if (!force && sig === lastStateSig) return;
@@ -644,6 +790,7 @@
         mergeState(norm);
         syncMediaClock();
         observeBalanceRefresh();
+        observeSimQuery();
         setConn('live');
         if (norm.scale) considerStateScale(norm.scale);
         ensureLyrics();
@@ -1021,7 +1168,10 @@
     if (!next) return;
     var scaleChanged = next.scale && Math.abs(next.scale - scale) > 0.001;
     if (scaleChanged) setScale(next.scale);
-    var base = scaleChanged ? defaultLayout() : null;
+    // New card keys are absent from layouts saved by older versions. Always
+    // keep a computed fallback so a release that adds cards never stacks them
+    // at (0,0), while every existing saved card keeps its exact coordinates.
+    var base = defaultLayout();
 
     CARD_KEYS.forEach(function (key) {
       var c = cards[key];
@@ -1373,6 +1523,149 @@
       '<div class="row"><span class="rlabel">状态</span><span class="rval ' +
       (avail ? '' : 'warn') + '">' + (avail ? '可用' : '不可用') + '</span></div>' +
       '</div></div></div>' + foot;
+  }
+
+  function simQueryBusy() {
+    var q = state && state.sim && state.sim.query;
+    return simQueryUI.pending || !!(q && q.running);
+  }
+
+  function simRefreshButton() {
+    var busy = simQueryBusy();
+    return '<button class="icon-btn sm refresh-btn sim-refresh-btn' + (busy ? ' refreshing' : '') +
+      '" data-act="sim-query" aria-label="' + (busy ? '正在查询运营商' : '查询话费和流量') +
+      '" aria-busy="' + (busy ? 'true' : 'false') + '" title="' +
+      (busy ? '正在查询，请稍候' : '向运营商查询话费余额和套餐流量') + '"' +
+      (busy ? ' disabled' : '') + '>' + ico('refresh') + '</button>';
+  }
+
+  function simQueryNote(fallback) {
+    var busy = simQueryBusy();
+    var text = busy ? '查询中…' : (simQueryUI.notice || fallback || '');
+    var tone = busy ? 'accent' : (simQueryUI.tone || 'accent');
+    var detail = busy ? '' : (simQueryUI.detail || '');
+    return {
+      text: text,
+      html: '<span class="right mono refresh-note ' + tone + '"' +
+        (detail ? ' title="' + esc(detail) + '"' : '') + '>' + esc(text) + '</span>'
+    };
+  }
+
+  function simCard(span, d) {
+    var s = (d && d.sim) || {};
+    var available = s.available === true;
+    var connected = s.connected === true;
+    var remaining = num(s.plan_remaining_gb);
+    var total = num(s.plan_total_gb);
+    var usedPlan = num(s.plan_used_gb);
+    var measured = num(s.monthly_used_gb);
+    var remainPct = num(s.plan_remaining_percent);
+    var carrier = s.carrier_label || s.carrier || '蜂窝网络';
+    var carrierShort = carrier.replace(/^中国/, '');
+    var cached = !available && (remaining != null || measured != null);
+    var network = s.network_type || (available ? '在线' : '离线');
+    var head = headHTML('signal', 'SIM 流量', simRefreshButton());
+
+    if (!available && remaining == null && measured == null) {
+      var errorText = simQueryBusy() ? '正在读取流量…' : (s.error || s.message || '未检测到 SIM 网关');
+      return head + '<div class="card-main"><div class="wx-top">' +
+        '<div class="hero-row"><span class="hero dim">—</span><span class="unit sim-unit">GB</span></div>' +
+        '<div class="sub sim-empty" title="' + esc(errorText) + '">' + esc(errorText) + '</div>' +
+        '</div></div><div class="foot"><span class="status">' + dotHTML('warn') +
+        '等待 SIM</span><span class="right mono">未连接</span></div>';
+    }
+
+    var hasPlan = remaining != null && total != null;
+    var value = remaining != null ? remaining : measured;
+    var valueClass = remaining != null && remaining < 1 ? 'warn' : '';
+    var hero = '<div class="hero-row sim-hero-row"><span class="hero sim-hero ' + valueClass + '">' +
+      esc(fmtTraffic(value)) + '</span><span class="unit sim-unit">GB</span></div>';
+    var subText = remaining != null
+      ? (total != null ? '剩余 · 共 ' + fmtTraffic(total) + ' GB' : '运营商回复剩余流量')
+      : '本机本月已用';
+    var progress = hasPlan
+      ? '<div class="bar dot-end sim-bar ' + (remainPct != null && remainPct < 10 ? 'warn' : '') +
+        '"><i style="width:' + barPct(remainPct) + '%"></i></div>'
+      : '';
+    var signal = signalHTML(s.signal_bars, s.signal_max);
+    var note = simQueryNote(cached ? '缓存' : (s.plan_updated || s.updated_at || '—'));
+    var foot = '<div class="foot sim-foot"><span class="status sim-carrier ' + (cached ? 'warn' : '') + '" title="' +
+      esc(carrier) + '">' + signal + '<span>' + esc(carrierShort) +
+      '</span></span>' + note.html + '</div>';
+
+    if (span[0] === 1 && span[1] === 1) {
+      return head + '<div class="card-main"><div class="wx-top sim-top">' + hero +
+        '<div class="sub sim-sub">' + esc(subText) + '</div>' + progress +
+        '</div></div>' + foot;
+    }
+
+    var rows = [
+      ['套餐已用', usedPlan == null ? '—' : fmtTraffic(usedPlan) + ' GB'],
+      ['套餐余量', remaining == null ? '—' : fmtTraffic(remaining) + ' GB'],
+      ['本机月统计', measured == null ? '—' : fmtTraffic(measured) + ' GB']
+    ];
+    var rowHTML = rows.map(function (row) {
+      return '<div class="row"><span class="rlabel">' + esc(row[0]) + '</span>' +
+        '<span class="rval">' + esc(row[1]) + '</span></div>';
+    }).join('');
+
+    if (span[0] === 2) {
+      return head + '<div class="card-main"><div class="sim-wide"><div class="sim-left">' +
+        hero + '<div class="sub">' + esc(subText) + '</div>' + progress + '</div>' +
+        '<div class="sim-wide-rows">' + rowHTML + '</div></div></div>' + foot;
+    }
+    return head + '<div class="card-main"><div class="wx-top sim-top">' + hero +
+      '<div class="sub sim-sub">' + esc(subText) + '</div>' + progress +
+      '</div><div class="sim-lower"><div class="divider"></div><div class="rows compact">' +
+      rowHTML + '</div></div></div>' + foot;
+  }
+
+  function mobileCard(span, d) {
+    var s = (d && d.sim) || {};
+    var available = s.available === true;
+    var balance = num(s.balance_amount);
+    var spend = num(s.monthly_spend);
+    var carrier = s.carrier_label || s.carrier || '运营商';
+    var head = headHTML('phone', '话费余额', simRefreshButton());
+    var money = fmtMoney(balance, 'CNY');
+    var hero = '<div class="hero-row"><span class="hero ' + (balance == null ? 'dim' : '') + '">' +
+      esc(money) + '</span></div>';
+    var subText = spend == null
+      ? (available ? '点刷新向运营商查询' : (s.error || '未检测到 SIM 网关'))
+      : '本月消费 ' + fmtMoney(spend, 'CNY');
+    var tone = balance != null && balance <= 0 ? 'warn' : '';
+    var cached = balance != null && !available;
+    var note = simQueryNote(cached ? '缓存' : (s.balance_updated ? s.balance_updated + ' 更新' : '待查询'));
+    var statusText = balance != null ? (cached ? '上次余额' : '实时余额') : (available ? '尚未查询' : '离线');
+    var foot = '<div class="foot"><span class="status ' + (balance != null && !cached ? 'live' : '') + '">' +
+      dotHTML(balance != null && !cached ? 'good' : (balance != null || available ? 'warn' : 'bad')) +
+      esc(statusText) + '</span>' + note.html + '</div>';
+
+    if (span[0] === 1 && span[1] === 1) {
+      return head + '<div class="card-main"><div class="wx-top mobile-top">' + hero +
+        '<div class="sub mobile-sub ' + tone + '" title="' + esc(subText) + '">' +
+        esc(subText) + '</div></div></div>' + foot;
+    }
+
+    var planRemain = num(s.plan_remaining_gb);
+    var rows = [
+      ['本月消费', spend == null ? '—' : fmtMoney(spend, 'CNY')],
+      ['套餐余量', planRemain == null ? '—' : fmtTraffic(planRemain) + ' GB'],
+      ['查询来源', balance == null ? '短信营业厅' : '运营商短信']
+    ];
+    var rowHTML = rows.map(function (row) {
+      return '<div class="row"><span class="rlabel">' + esc(row[0]) + '</span>' +
+        '<span class="rval">' + esc(row[1]) + '</span></div>';
+    }).join('');
+    if (span[0] === 2) {
+      return head + '<div class="card-main"><div class="bal-wide"><div class="bal-left">' +
+        hero + '<div class="sub">' + esc(subText) + '</div></div>' +
+        '<div class="rows bal-rows">' + rowHTML + '</div></div></div>' + foot;
+    }
+    return head + '<div class="card-main"><div class="wx-top">' + hero +
+      '<div class="sub mobile-sub">' + esc(subText) + '</div></div>' +
+      '<div class="bal-lower"><div class="divider"></div><div class="rows compact">' +
+      rowHTML + '</div></div></div>' + foot;
   }
 
   function systemCard(span, d) {
@@ -1894,7 +2187,9 @@
     volume: volumeCard,
     music: musicCard,
     battery: batteryCard,
-    calendar: calendarCard
+    calendar: calendarCard,
+    sim: simCard,
+    mobile: mobileCard
   };
 
   function renderCard(key) {
@@ -2834,6 +3129,9 @@
       case 'balance-refresh':
         beginBalanceRefresh();
         break;
+      case 'sim-query':
+        beginSimQuery();
+        break;
       case 'game-open':
         openGame();
         break;
@@ -3081,6 +3379,7 @@
             pendingMuted = null;
             mergeState(norm);
             observeBalanceRefresh();
+            observeSimQuery();
             setConn('live');
             renderIfChanged(true);
           }
@@ -3123,6 +3422,7 @@
       gameNew: gameNew,
       gameMove: gameMove,
       refreshBalance: beginBalanceRefresh,
+      refreshSim: beginSimQuery,
       getGameState: function () {
         return {
           open: gameOpen, board: gameState.board.slice(), score: gameState.score,
