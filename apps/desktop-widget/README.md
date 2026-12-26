@@ -1,13 +1,13 @@
 # 桌面小组件 · WebView2 真桌面层
 
-七张暖白纸感桌面卡片，真正贴在 Windows 桌面层（Progman 子窗口），普通窗口会盖住它们，`Win+D` 回桌面时仍在。
+九张暖白纸感桌面卡片，真正贴在 Windows 桌面层（Progman 子窗口），普通窗口会盖住它们，`Win+D` 回桌面时仍在。
 
 ![晨雾留白主题卡片](docs/daylight-preview.png)
 
 ## 架构
 
 ```text
-web/                       HTML/CSS/JS 卡片 UI（暖白主题、拖动、判定线、双尺寸模式、歌词、2048）
+web/                       HTML/CSS/JS 卡片 UI（暖白主题、拖动、判定线、双尺寸模式、歌词、2048、SIM）
   index.html
   style.css
   app.js
@@ -19,6 +19,7 @@ bridge/server.py           Python 数据桥（127.0.0.1:8765）
         ├─ widget.DataHub   天气 / DeepSeek 余额
         ├─ widget.SysStats  CPU / 内存 / 磁盘
         ├─ cards.ExtraHub   音量 / 音乐 / 电量 / 日历
+        ├─ sim_service      ZTE USB 网关流量 / 运营商短信回复解析
         └─ LyricsCache      LRCLIB + 网易云公开歌词接口
         ▲
         │ region / full 消息
@@ -58,9 +59,15 @@ C:\Users\Public\LumenDesktopHost\LumenDesktopHost.exe
 
 - **真桌面层**：Progman 子窗口，窗口覆盖、`Win+D` 保留
 - **晨雾留白设计**：暖白纸感渐变、墨色文字、低饱和玉青强调，每类卡片只带一点各自的主题色；绿色仍只表示正常/在线
-- **七张卡**：天气、余额、系统、音量、音乐、电量、日历
+- **九张卡**：天气、DeepSeek 余额、系统、音量、音乐、电量、日历、SIM 流量、话费余额
+- **SIM 流量**：读取中兴 USB 网关本机管理接口，显示运营商、网络制式、信号格、套餐总量/剩余/已用、本机本月统计；运营商回复的套餐余量优先于设备计数，二者不混为一个数
+- **话费余额查询**：两张新卡右上角均可手动查询。后端用官方免费短信营业厅指令（当前中国电信：`102` 查余额、`108` 查套餐流量，发往 `10001`），只解析 `可用余额 / 本月消费 / 套餐总量 / 剩余流量`，不向前端暴露完整短信或 IMSI/ICCID
+- **真实状态与降级**：启动时先吸收收件箱里最近的真实官方回复；运营商限流、拒发或超时只影响新查询，旧值仍显示并明确标成“缓存 / 上次余额”，不会伪造新数据。无缓存且网关离线时显示“未检测到 SIM 网关”
+- **本机小缓存**：`%APPDATA%\LumenDesktopCards\sim-cache.json` 只保存运营商名、流量数值、余额与更新时间，不保存短信正文、手机号、IMSI 或 ICCID；固件偶发返回空字段时不会把已有值清零
 - **余额手动刷新**：余额卡右上角圆形刷新键；刷新时图标旋转、按钮锁定并显示“正在刷新…”，完成后反馈“已刷新”或“刷新失败”；重复点击会合并到同一后台请求
 - **内置小游戏**：右下角 2048 入口，支持方向键、WASD、屏上方向键和棋盘滑动；本局/最佳分与重新开始均可用，最佳分只存本机 `localStorage`，不联网、不改卡片布局
+
+![SIM 流量与话费余额卡片](docs/sim-preview.png)
 - **双尺寸模式**：
   - 固定尺寸：`1×1`、`1×2`、`2×1`，右下角 grip 循环切换
   - 自由尺寸：任意宽高，8 个方向缩放（Interact.js），有最小尺寸保护
@@ -116,8 +123,55 @@ POST /action
 {"type":"volapp","pid":1234,"direction":"up"}
 {"type":"media","action":"play"}
 {"type":"refresh","target":"balance"}
+{"type":"sim_refresh"}
 {"type":"quit"}
 ```
+
+`{"type":"sim_refresh"}` 会异步向运营商查询余额和套餐流量，返回 `{started, seq}`；
+进展写在 `GET /state` 的 `sim.query` 中（`running / seq / ok / message`）。默认 120 秒冷却，
+防止连续点击触发运营商短信频控。
+
+`GET /state` 的 `sim` 主要字段：
+
+```text
+available / connected / carrier / carrier_label / network_type / signal_bars
+monthly_used_gb / plan_total_gb / plan_remaining_gb / plan_used_gb
+balance_amount / monthly_spend / balance_updated / plan_updated
+stale / error / query
+```
+
+### SIM 配置（可选）
+
+不配置时默认连接 `http://192.168.0.1`，自动识别中国电信 / 移动 / 联通并轮询流量。
+运营商地方短信菜单不同或网关地址改变时，可在 `config.json` 增加：
+
+```json
+{
+  "sim": {
+    "enabled": true,
+    "device_url": "http://192.168.0.1",
+    "admin_password": "设备后台登录密码（中兴出厂默认 admin）",
+    "poll_seconds": 2,
+    "message_poll_seconds": 15,
+    "query_timeout_seconds": 18,
+    "query_cooldown_seconds": 120,
+    "send_retries": 1,
+    "auto_query_on_start": false,
+    "query_number": "10001",
+    "balance_code": "102",
+    "usage_code": "108"
+  }
+}
+```
+
+`auto_query_on_start` 默认关闭，只有手动点刷新才发送查询短信；`send_retries: 1`
+可减少运营商限流时的重复短信。当前版本的本地管理接口已在 ZTE USB MiFi（固件日期
+2022-02-17）上实测；其他型号若没有 `/reqproc/proc_get` / `/reqproc/proc_post`，会显示
+明确的未连接/不兼容状态。
+
+收件箱和短信发送接口必须使用设备后台登录会话；`admin_password` 未配置时按 ZTE
+出厂默认 `admin` 登录，改过后台密码的机器请填自己的密码。密码只用于本机网关
+`LOGIN`，不会写入缓存、`/state` 或日志。
 
 `GET /state` 的 `refresh` 字段给出 `running / seq / started_at / finished_at / ok / message`，
 前端据此把后台刷新收束为明确的成功或失败状态；`POST /action {"type":"refresh"}` 或
@@ -153,5 +207,7 @@ node tools\qa-v7.mjs
 - Explorer 重启会销毁 Progman 子窗口；需要重启组件（后续可加自动重建）
 - 卡片表面是接近不透明的暖白纸感渐变，不支持逐像素透明或真实壁纸模糊
 - 电量：经典蓝牙无通用电量 API，当前为空状态
+- SIM：目前适配提供 `/reqproc` 管理接口的 ZTE USB MiFi；普通 Windows WWAN 网卡和手机 SIM 不能直接套用此通道
+- 话费/套餐余量依赖运营商短信回复格式；不同省份或运营商菜单可能不同，可用 `sim` 配置覆盖查询号码与指令
 - 歌词为在线查询；曲名/歌手匹配不上时显示“暂无歌词”，不会硬贴错误歌词
 - 旧的 `cards.py` layered 版本保留作 fallback，但桌面快捷方式已不再使用它

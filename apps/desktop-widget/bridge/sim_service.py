@@ -13,8 +13,11 @@
 from __future__ import annotations
 
 import copy
+import base64
 import datetime as _dt
+import http.cookiejar
 import json
+import os
 import re
 import threading
 import time
@@ -242,8 +245,18 @@ class SimService:
         )
         self.send_retries = max(1, min(3, int(self.cfg.get("send_retries") or 1)))
         self.auto_query_on_start = bool(self.cfg.get("auto_query_on_start", False))
+        self.admin_password = str(self.cfg.get("admin_password") or "admin")
+        self.cache_path = str(
+            self.cfg.get("cache_path")
+            or os.path.join(
+                os.environ.get("APPDATA") or os.path.expanduser("~"),
+                "LumenDesktopCards",
+                "sim-cache.json",
+            )
+        )
 
         self._lock = threading.RLock()
+        self._http_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
         self._query_thread = None
@@ -251,12 +264,22 @@ class SimService:
         self._query_seq = 0
         self._last_query_finished = 0.0
         self._last_message_poll = 0.0
+        self._last_cache_save = 0.0
+        self._last_traffic_live = 0.0
+        self._balance_message_id = 0
+        self._plan_message_id = 0
+        self._logged_in = False
+        self._cookie_jar = http.cookiejar.CookieJar()
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self._cookie_jar)
+        )
         self._state = unavailable_snapshot(
             "正在连接 SIM 网关…" if self.enabled else "SIM 查询已关闭"
         )
         self._state["enabled"] = bool(self.enabled)
         self._state["device_url"] = self.device_url if self.enabled else ""
         self._state["device_name"] = "USB 移动宽带网关" if self.enabled else "SIM 查询未启用"
+        self._load_cache()
 
     # -- HTTP -------------------------------------------------------------
 
@@ -272,7 +295,7 @@ class SimService:
         if query:
             url += "?" + urllib.parse.urlencode(query)
         request = urllib.request.Request(url, headers=self._headers())
-        with urllib.request.urlopen(
+        with self._http_lock, self._opener.open(
             request, timeout=timeout or self.http_timeout
         ) as response:
             raw = response.read().decode("utf-8", "replace")
@@ -285,11 +308,32 @@ class SimService:
         request = urllib.request.Request(
             self.device_url + path, data=encoded, headers=headers, method="POST"
         )
-        with urllib.request.urlopen(
+        with self._http_lock, self._opener.open(
             request, timeout=timeout or self.http_timeout
         ) as response:
             raw = response.read().decode("utf-8", "replace")
         return json.loads(raw) if raw.strip() else {}
+
+    def _ensure_login(self) -> bool:
+        """ZTE 的短信发送/收件箱接口要求后台会话；普通状态接口不要求。"""
+        if self._logged_in:
+            return True
+        current = self._get_json(
+            "/reqproc/proc_get", {"cmd": "loginfo", "multi_data": 1}
+        )
+        if isinstance(current, dict) and current.get("loginfo") == "ok":
+            self._logged_in = True
+            return True
+        encoded = base64.b64encode(self.admin_password.encode("utf-8")).decode("ascii")
+        response = self._post_form(
+            "/reqproc/proc_post", {"goformId": "LOGIN", "password": encoded}
+        )
+        if isinstance(response, dict) and str(response.get("result")) in ("0", "4"):
+            self._logged_in = True
+            self.log("SIM 网关后台会话已登录")
+            return True
+        self._logged_in = False
+        raise RuntimeError("SIM 网关后台登录失败，请检查 sim.admin_password")
 
     # -- Lifecycle --------------------------------------------------------
 
@@ -309,6 +353,57 @@ class SimService:
         for thread in (self._thread, self._query_thread):
             if thread and thread.is_alive() and thread is not threading.current_thread():
                 thread.join(timeout=1.5)
+        self._save_cache(force=True)
+
+    # -- Small, non-identifying cache ------------------------------------
+
+    _CACHE_FIELDS = (
+        "carrier", "carrier_key", "carrier_label", "network_type",
+        "sub_network_type", "signal_bars", "rsrp", "rssi",
+        "monthly_rx_bytes", "monthly_tx_bytes", "monthly_total_bytes",
+        "monthly_used_gb", "plan_total_gb", "plan_remaining_gb",
+        "plan_used_gb", "plan_remaining_percent", "balance_amount",
+        "monthly_spend", "balance_updated", "plan_updated",
+    )
+
+    def _load_cache(self) -> None:
+        if not self.enabled:
+            return
+        try:
+            with open(self.cache_path, "r", encoding="utf-8") as handle:
+                cached = json.load(handle)
+        except Exception:
+            return
+        if not isinstance(cached, dict):
+            return
+        with self._lock:
+            for key in self._CACHE_FIELDS:
+                if key in cached:
+                    self._state[key] = cached[key]
+            self._balance_message_id = int(_number(cached.get("balance_message_id")) or 0)
+            self._plan_message_id = int(_number(cached.get("plan_message_id")) or 0)
+            self._recalculate_plan()
+            self._state["message"] = "正在读取 SIM 网关，先显示上次真实结果"
+
+    def _save_cache(self, force: bool = False) -> None:
+        now = time.time()
+        if not self.enabled or (not force and now - self._last_cache_save < 20.0):
+            return
+        with self._lock:
+            payload = {key: self._state.get(key) for key in self._CACHE_FIELDS}
+            payload["balance_message_id"] = int(self._balance_message_id)
+            payload["plan_message_id"] = int(self._plan_message_id)
+        try:
+            folder = os.path.dirname(self.cache_path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            temp = self.cache_path + ".tmp"
+            with open(temp, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+            os.replace(temp, self.cache_path)
+            self._last_cache_save = now
+        except Exception:
+            pass
 
     def alive(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
@@ -328,47 +423,74 @@ class SimService:
     # -- Device polling ---------------------------------------------------
 
     def _poll_device(self) -> None:
+        try:
+            self._ensure_login()
+        except Exception:
+            # 状态接口通常是公开的；登录失败时仍继续读信号和流量。
+            pass
         raw = self._get_json(
             "/reqproc/proc_get", {"cmd": _STATUS_KEYS, "multi_data": 1}
         )
         if not isinstance(raw, dict) or not raw:
             raise RuntimeError("SIM 网关返回空数据")
-        carrier_raw = str(raw.get("network_provider") or "")
-        carrier_key = _carrier_key(carrier_raw)
-        rx = int(_number(raw.get("monthly_rx_bytes")) or 0)
-        tx = int(_number(raw.get("monthly_tx_bytes")) or 0)
-        total = rx + tx
         with self._lock:
             state = self._state
             state.update({
                 "enabled": True,
                 "available": True,
                 "connected": str(raw.get("ppp_status") or "") == "ppp_connected",
-                "carrier": carrier_raw,
-                "carrier_key": carrier_key,
-                "carrier_label": _carrier_label(carrier_key, carrier_raw),
-                "network_type": str(raw.get("network_type") or ""),
-                "sub_network_type": str(raw.get("sub_network_type") or ""),
-                "signal_bars": int(_number(raw.get("signalbar")) or 0),
-                "rsrp": _number(raw.get("lte_rsrp")),
-                "rssi": _number(raw.get("rssi")),
-                "roaming": str(raw.get("simcard_roam") or "").lower() in ("roaming", "r"),
-                "sim_state": str(raw.get("modem_main_state") or ""),
-                "monthly_rx_bytes": rx,
-                "monthly_tx_bytes": tx,
-                "monthly_total_bytes": total,
-                "monthly_used_gb": round(total / 1073741824.0, 4) if total >= 0 else None,
-                "session_rx_bytes": int(_number(raw.get("realtime_rx_bytes")) or 0),
-                "session_tx_bytes": int(_number(raw.get("realtime_tx_bytes")) or 0),
-                "session_seconds": int(_number(raw.get("realtime_time")) or 0),
-                "download_bps": int(_number(raw.get("realtime_rx_thrpt")) or 0),
-                "upload_bps": int(_number(raw.get("realtime_tx_thrpt")) or 0),
                 "updated_at": _dt.datetime.now().strftime("%H:%M:%S"),
                 "stale": False,
                 "error": "",
                 "message": "",
             })
+            # 固件在连续轮询或切换基站时会间歇性地把部分键返回空串。
+            # 空串是“本次没给”，不能当成“套餐归零/运营商消失”。
+            def present(key):
+                value = raw.get(key)
+                return value is not None and str(value).strip() != ""
+
+            if present("network_provider"):
+                carrier_raw = str(raw.get("network_provider") or "")
+                carrier_key = _carrier_key(carrier_raw)
+                state["carrier"] = carrier_raw
+                state["carrier_key"] = carrier_key
+                state["carrier_label"] = _carrier_label(carrier_key, carrier_raw)
+            if present("network_type"):
+                state["network_type"] = str(raw.get("network_type") or "")
+            if present("sub_network_type"):
+                state["sub_network_type"] = str(raw.get("sub_network_type") or "")
+            if present("signalbar"):
+                state["signal_bars"] = int(_number(raw.get("signalbar")) or 0)
+            if present("lte_rsrp"):
+                state["rsrp"] = _number(raw.get("lte_rsrp"))
+            if present("rssi"):
+                state["rssi"] = _number(raw.get("rssi"))
+            if present("simcard_roam"):
+                state["roaming"] = str(raw.get("simcard_roam") or "").lower() in ("roaming", "r")
+            if present("modem_main_state"):
+                state["sim_state"] = str(raw.get("modem_main_state") or "")
+            if present("monthly_rx_bytes") or present("monthly_tx_bytes"):
+                rx = int(_number(raw.get("monthly_rx_bytes")) or 0)
+                tx = int(_number(raw.get("monthly_tx_bytes")) or 0)
+                total = rx + tx
+                self._last_traffic_live = time.time()
+                state["monthly_rx_bytes"] = rx
+                state["monthly_tx_bytes"] = tx
+                state["monthly_total_bytes"] = total
+                state["monthly_used_gb"] = round(total / 1073741824.0, 4)
+            if present("realtime_rx_bytes"):
+                state["session_rx_bytes"] = int(_number(raw.get("realtime_rx_bytes")) or 0)
+            if present("realtime_tx_bytes"):
+                state["session_tx_bytes"] = int(_number(raw.get("realtime_tx_bytes")) or 0)
+            if present("realtime_time"):
+                state["session_seconds"] = int(_number(raw.get("realtime_time")) or 0)
+            if present("realtime_rx_thrpt"):
+                state["download_bps"] = int(_number(raw.get("realtime_rx_thrpt")) or 0)
+            if present("realtime_tx_thrpt"):
+                state["upload_bps"] = int(_number(raw.get("realtime_tx_thrpt")) or 0)
             self._recalculate_plan()
+        self._save_cache()
 
     def _set_device_error(self, exc: Exception) -> None:
         with self._lock:
@@ -412,17 +534,21 @@ class SimService:
         return profile
 
     def _fetch_messages(self) -> list[dict]:
-        raw = self._get_json(
-            "/reqproc/proc_get",
-            {
-                "cmd": "sms_data_total",
-                "page": 0,
-                "data_per_page": 500,
-                "mem_store": 1,
-                "tags": 10,
-                "order_by": "order by id desc",
-            },
-        )
+        self._ensure_login()
+        query = {
+            "cmd": "sms_data_total",
+            "page": 0,
+            "data_per_page": 500,
+            "mem_store": 1,
+            "tags": 10,
+            "order_by": "order by id desc",
+        }
+        raw = self._get_json("/reqproc/proc_get", query)
+        # 设备重启/会话超时后，旧 Cookie 不会报 401，而是静默返回空列表。
+        if isinstance(raw, dict) and not raw.get("messages"):
+            self._logged_in = False
+            self._ensure_login()
+            raw = self._get_json("/reqproc/proc_get", query)
         messages = raw.get("messages") if isinstance(raw, dict) else None
         return [row for row in (messages or []) if isinstance(row, dict)]
 
@@ -456,31 +582,68 @@ class SimService:
             if str(row.get("tag") or "") != "1" or not self._sender_matches(row, number):
                 continue
             text = _decode_sms_hex(row.get("content"))
+            with self._lock:
+                if not self._state.get("carrier_key"):
+                    inferred = (
+                        "telecom" if "中国电信" in text else
+                        "mobile" if "中国移动" in text else
+                        "unicom" if "中国联通" in text else
+                        "broadnet" if "中国广电" in text else ""
+                    )
+                    if inferred:
+                        self._state["carrier_key"] = inferred
+                        self._state["carrier_label"] = _carrier_label(inferred)
             parsed = parse_carrier_message(text)
             if not parsed:
                 continue
             parsed_rows.append((self._message_id(row), text, parsed))
             if apply:
-                self._apply_parsed(parsed, self._message_hm(row))
+                self._apply_parsed(parsed, self._message_hm(row), self._message_id(row))
         return parsed_rows
 
-    def _apply_parsed(self, parsed: dict, hm: str) -> None:
+    def _apply_parsed(self, parsed: dict, hm: str, message_id: int | None = None) -> None:
         with self._lock:
             state = self._state
-            if "balance_amount" in parsed:
-                state["balance_amount"] = parsed["balance_amount"]
+            newer_balance = message_id is None or message_id >= self._balance_message_id
+            newer_plan = message_id is None or message_id >= self._plan_message_id
+            if ("balance_amount" in parsed or "monthly_spend" in parsed) and newer_balance:
+                if "balance_amount" in parsed:
+                    state["balance_amount"] = parsed["balance_amount"]
                 state["balance_updated"] = hm
-            if "monthly_spend" in parsed:
-                state["monthly_spend"] = parsed["monthly_spend"]
-            if "plan_total_gb" in parsed:
-                state["plan_total_gb"] = parsed["plan_total_gb"]
+                if "monthly_spend" in parsed:
+                    state["monthly_spend"] = parsed["monthly_spend"]
+                if message_id is not None:
+                    self._balance_message_id = message_id
+            if ("plan_total_gb" in parsed or "plan_remaining_gb" in parsed) and newer_plan:
+                if "plan_total_gb" in parsed:
+                    state["plan_total_gb"] = parsed["plan_total_gb"]
+                if "plan_remaining_gb" in parsed:
+                    state["plan_remaining_gb"] = parsed["plan_remaining_gb"]
                 state["plan_updated"] = hm
-            if "plan_remaining_gb" in parsed:
-                state["plan_remaining_gb"] = parsed["plan_remaining_gb"]
-                state["plan_updated"] = hm
+                if message_id is not None:
+                    self._plan_message_id = message_id
             self._recalculate_plan()
+        self._save_cache(force=True)
+
+    def _delete_failed_messages(self, ids: list[int]) -> None:
+        """清掉本服务产生的 tag=3 失败记录，不碰用户的正常短信。"""
+        clean = [str(int(value)) for value in ids if int(value) > 0]
+        if not clean:
+            return
+        try:
+            self._post_form(
+                "/reqproc/proc_post",
+                {
+                    "goformId": "DELETE_SMS",
+                    "msg_id": ";".join(clean) + ";",
+                    "notCallback": "true",
+                },
+            )
+        except Exception:
+            pass
 
     def _send_query(self, number: str, code: str) -> tuple[bool, str, int]:
+        self._ensure_login()
         messages = self._fetch_messages()
         baseline = max([self._message_id(row) for row in messages] or [0])
         now = _dt.datetime.now()
@@ -489,18 +652,21 @@ class SimService:
             f"{now.hour:02d};{now.minute:02d};{now.second:02d};+8"
         )
         hex_body = "".join(f"{ord(char):04X}" for char in code)
-        response = self._post_form(
-            "/reqproc/proc_post",
-            {
-                "goformId": "SEND_SMS",
-                "notCallback": "true",
-                "Number": str(number),
-                "sms_time": sms_time,
-                "MessageBody": hex_body,
-                "ID": "-1",
-                "encode_type": "GSM7_default",
-            },
-        )
+        form = {
+            "goformId": "SEND_SMS",
+            "notCallback": "true",
+            "Number": str(number),
+            "sms_time": sms_time,
+            "MessageBody": hex_body,
+            "ID": "-1",
+            "encode_type": "GSM7_default",
+        }
+        response = self._post_form("/reqproc/proc_post", form)
+        if not isinstance(response, dict) or response.get("result") != "success":
+            # 会话过期时 POST 只返回 result!=success，不返回 401；重新登录一次。
+            self._logged_in = False
+            self._ensure_login()
+            response = self._post_form("/reqproc/proc_post", form)
         if not isinstance(response, dict) or response.get("result") != "success":
             return False, "网关未接受短信查询", baseline
         # result=success only means queued. A rejected row is stored as tag=3.
@@ -520,6 +686,7 @@ class SimService:
                 newest = max(outgoing, key=self._message_id)
                 if str(newest.get("tag") or "") == "2":
                     return True, "", baseline
+                self._delete_failed_messages([self._message_id(newest)])
                 return False, "运营商网关拒绝发送", baseline
             time.sleep(0.5)
         return False, "短信发送状态超时", baseline
@@ -548,7 +715,7 @@ class SimService:
                     ("plan_total_gb" in parsed or "plan_remaining_gb" in parsed)
                 )
                 if relevant:
-                    self._apply_parsed(parsed, self._message_hm(row))
+                    self._apply_parsed(parsed, self._message_hm(row), self._message_id(row))
                     return parsed
             time.sleep(0.8)
         return None
@@ -575,6 +742,8 @@ class SimService:
         return False, last_error or "查询失败"
 
     def _query_worker(self, seq: int) -> None:
+        # 先吸收收件箱里已有的官方回复，断网或运营商拒绝发送时仍有真实结果。
+        self._scan_messages(apply=True)
         profile = self._profile()
         number = str(profile.get("number") or "")
         balance_code = str(profile.get("balance_code") or "")
@@ -583,8 +752,6 @@ class SimService:
             self._finish_query(seq, False, "当前运营商没有可用的短信查询指令")
             return
 
-        # 先吸收收件箱里已有的官方回复，断网或运营商拒绝发送时仍有真实结果。
-        self._scan_messages(apply=True)
         outcomes = []
         if balance_code:
             ok, error = self._request_kind("balance", balance_code, number)

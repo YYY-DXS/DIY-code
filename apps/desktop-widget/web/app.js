@@ -688,7 +688,8 @@
       return;
     }
     if (simQueryUI.pending && num(q.seq) && num(q.seq) >= (simQueryUI.seq || 0)) {
-      finishSimQuery(q.ok === true, q.message || '', q.ok === true ? '已更新' : '查询失败');
+      var denied = !q.ok && /拒绝|未接受/.test(String(q.message || ''));
+      finishSimQuery(q.ok === true, q.message || '', q.ok === true ? '已更新' : (denied ? '暂被拒发' : '查询失败'));
     }
   }
 
